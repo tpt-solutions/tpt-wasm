@@ -307,6 +307,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tpt-wasm-playground"
+version = "0.1.0"
+dependencies = [
+ "tpt-wasm",
+]
+
+[[package]]
 name = "tpt-wasm-resource"
 version = "0.1.0"
 

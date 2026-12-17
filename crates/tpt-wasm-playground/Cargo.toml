@@ -1,0 +1,19 @@
+[package]
+name = "tpt-wasm-playground"
+description = "Browser playground: run a module on the interpreters and check that they agree"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+# A WebAssembly module of its own, loaded by the page in www/ with no bindings generator.
+crate-type = ["cdylib"]
+
+[dependencies]
+# Written out, not `workspace = true`: cargo ignores `default-features = false` under workspace inheritance.
+# The JIT cannot run in a browser, so the playground does not ask for it.
+tpt-wasm = { path = "../tpt-wasm", version = "0.1.0", default-features = false }

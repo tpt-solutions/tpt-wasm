@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Copyright (c) 2026 TPT Solutions -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tpt-wasm playground</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+    h1 { font-size: 1.4rem; margin-bottom: 0.2rem; }
+    p.note { color: #555; margin-top: 0; }
+    fieldset { border: 1px solid #ccc; border-radius: 6px; margin: 1rem 0; padding: 0.8rem 1rem; }
+    label { display: block; margin: 0.4rem 0; }
+    input[type=text] { width: 100%; box-sizing: border-box; font: inherit; padding: 0.3rem; }
+    button { font: inherit; padding: 0.35rem 0.9rem; margin-right: 0.4rem; cursor: pointer; }
+    pre { background: #f5f5f5; border-radius: 6px; padding: 0.8rem; min-height: 4rem; white-space: pre-wrap; }
+    .status-ok { color: #0a6b2d; }
+    .status-bad { color: #a11; }
+  </style>
+</head>
+<body>
+  <h1>tpt-wasm playground</h1>
+  <p class="note">
+    Runs a WebAssembly module on the interpreters that work in a browser, and checks that they agree.
+    Nothing is uploaded: the module stays in this page.
+  </p>
+
+  <fieldset>
+    <legend>Module</legend>
+    <label>A binary .wasm file
+      <input type="file" id="file" accept=".wasm">
+    </label>
+    <button id="sample" type="button">Use the sample (add)</button>
+    <span id="loaded"></span>
+  </fieldset>
+
+  <fieldset>
+    <legend>Call</legend>
+    <label>Export
+      <input type="text" id="export" value="add">
+    </label>
+    <label>Arguments, typed, separated by spaces (for example <code>i32:2 i32:3</code>)
+      <input type="text" id="args" value="i32:2 i32:3">
+    </label>
+    <label>Mode for Run
+      <select id="mode">
+        <option value="0">Micro (reference)</option>
+        <option value="1">Baseline</option>
+        <option value="2">Optimizing</option>
+      </select>
+    </label>
+    <p>
+      <button id="run" type="button">Run</button>
+      <button id="diff" type="button">Run on every mode and compare</button>
+    </p>
+  </fieldset>
+
+  <pre id="output" aria-live="polite">Loading the playground...</pre>
+
+  <p class="note">
+    The JIT is not offered: it generates native code, which a browser does not run.
+    Modules that import host functions are refused, because the playground provides none.
+  </p>
+
+  <script type="module">
+    import { loadUrl } from "./playground.js";
+
+    const output = document.getElementById("output");
+    const loaded = document.getElementById("loaded");
+    const exportName = document.getElementById("export");
+    const args = document.getElementById("args");
+    const mode = document.getElementById("mode");
+
+    // (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add)
+    const SAMPLE = Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01,
+      0x7f, 0x03, 0x02, 0x01, 0x00, 0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00, 0x0a, 0x09,
+      0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b,
+    ]);
+
+    let module = null;
+    let playground = null;
+
+    function show(text) {
+      const status = text.split("\n", 1)[0];
+      output.className = status === "error" || status === "diverged" ? "status-bad" : "status-ok";
+      output.textContent = text;
+    }
+
+    function requireModule() {
+      if (!module) {
+        show("error\nChoose a .wasm file, or use the sample first.");
+        return false;
+      }
+      return true;
+    }
+
+    document.getElementById("file").addEventListener("change", async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      module = new Uint8Array(await file.arrayBuffer());
+      loaded.textContent = `${file.name}, ${module.length} bytes`;
+      show("Loaded. Choose an export and arguments, then run.");
+    });
+
+    document.getElementById("sample").addEventListener("click", () => {
+      module = SAMPLE;
+      loaded.textContent = "sample add module";
+      exportName.value = "add";
+      args.value = "i32:2 i32:3";
+      show("Loaded the sample. Run it, or compare the modes.");
+    });
+
+    document.getElementById("run").addEventListener("click", () => {
+      if (requireModule()) show(playground.run(module, exportName.value, args.value, Number(mode.value)));
+    });
+
+    document.getElementById("diff").addEventListener("click", () => {
+      if (requireModule()) show(playground.diff(module, exportName.value, args.value));
+    });
+
+    try {
+      playground = await loadUrl("tpt_wasm_playground.wasm");
+      show(`Ready. tpt-wasm ${playground.version()}. Choose a module.`);
+    } catch (error) {
+      show(`error\nThe playground did not load: ${error}`);
+    }
+  </script>
+</body>
+</html>

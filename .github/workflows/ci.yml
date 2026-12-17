@@ -103,6 +103,30 @@ jobs:
       - name: cargo check tpt-wasm-micro for wasm32
         run: cargo check -p tpt-wasm-micro --target wasm32-unknown-unknown
 
+  # The browser playground is built for wasm32 and run under Node.js, through the same
+  # JavaScript wrapper the page uses. This is the only place the wasm build is executed.
+  playground:
+    name: Browser playground, wasm32 build under Node.js
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable with wasm32-unknown-unknown
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build the playground
+        run: cargo build -p tpt-wasm-playground --target wasm32-unknown-unknown --release
+
+      - name: Check the wasm build through its wrapper
+        run: node crates/tpt-wasm-playground/www/check.mjs target/wasm32-unknown-unknown/release/tpt_wasm_playground.wasm
+
   # The bill of materials is built from the locked dependency graph and kept as a
   # workflow artifact, so every run records exactly what it was built from.
   sbom:
