@@ -554,7 +554,8 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
 - [ ] Decide on the unmatched license allowances `cargo deny` warns about (BSD-2-Clause, BSD-3-Clause, CC0-1.0, ISC, Unicode-DFS-2016, Zlib): remove them, or keep them and say which planned dependency they are for
 - [x] Build `tpt-wasm-runtime` with `--no-default-features` without warnings
   - Done: the JIT-only `GuestMemory` import is gated, the `NativeHost` fields are allowed to be dead without the JIT, and `windows-sys` is an optional dependency enabled by `jit`.
-- [ ] Decide the minimum supported Rust version. The READMEs promise 1.80, but the workspace does not build on 1.80: the lockfile resolves `wasmparser` 0.259 (through `wasm-encoder`) to `indexmap` 2.14 and `hashbrown` 0.17.1, which are edition 2024 and need a newer compiler. Those packages are in `Cargo.lock` but not in the normal build graph, so the fix is either to drop the stale lock entries or to raise `rust-version` to the lowest toolchain that builds. Once decided, add a CI job that runs `cargo check --workspace` on that toolchain.
+- [x] Decide the minimum supported Rust version
+  - Done: raised to 1.88, the lowest toolchain that builds the workspace with its current lockfile. The 1.80 promise could not be kept without downgrading the test harness (`wast` 259 and `wasm-encoder` 0.259 need 1.88) and `sha2` 0.11 (needs 1.88). Every README and the getting-started guide now say 1.88. The `msrv` job in `ci.yml` builds the workspace on 1.88.0 on every push.
   - Tried and reverted: pinning `sha2` 0.10 and `hmac` 0.12 to avoid `cmov` (edition 2024). It removed `cmov` but did not reach 1.80, so the pin was not kept.
 
 ### Milestone M3 — CLI (was only in code and the README)
