@@ -1577,6 +1577,7 @@ fn execute_micro_at(
         .add_instance(StoreInstance {
             module_types: module.types.clone(),
             func_addrs,
+            tag_addrs: Vec::new(),
             table_addrs: Vec::new(),
             memory_addrs,
             global_addrs,

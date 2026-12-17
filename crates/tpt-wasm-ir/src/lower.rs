@@ -1434,6 +1434,12 @@ fn lower_body(
                 });
                 state.push(result, ValueType::Ref(ReferenceType::FuncRef));
             }
+            // The exception-handling instructions are interpreted only; a compiled tier refuses them.
+            0x08 | 0x0a | 0x1f => {
+                return Err(LoweringError::UnsupportedFeature(
+                    "exception-handling instructions",
+                ))
+            }
             _ => return Err(LoweringError::UnsupportedInstruction(opcode)),
         }
     }

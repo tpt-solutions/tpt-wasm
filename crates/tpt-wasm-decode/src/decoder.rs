@@ -173,6 +173,7 @@ fn value_type(reader: &mut Reader<'_>) -> Result<ValueType, DecodeError> {
         // though the validator has accepted these types since M6.
         0x70 => Ok(ValueType::Ref(RefType::FuncRef)),
         0x6f => Ok(ValueType::Ref(RefType::ExternRef)),
+        0x69 => Ok(ValueType::Ref(RefType::ExnRef)),
         0x63 | 0x64 => Ok(ValueType::Ref(heap_reference(reader)?)),
         byte => Err(DecodeError::UnsupportedValueType(byte)),
     }
@@ -188,6 +189,7 @@ fn reference_type_after(byte: u8, reader: &mut Reader<'_>) -> Result<RefType, De
     match byte {
         0x70 => Ok(RefType::FuncRef),
         0x6f => Ok(RefType::ExternRef),
+        0x69 => Ok(RefType::ExnRef),
         0x63 | 0x64 => heap_reference(reader),
         byte => Err(DecodeError::UnsupportedReferenceType(byte)),
     }
@@ -219,6 +221,7 @@ fn heap_reference(reader: &mut Reader<'_>) -> Result<RefType, DecodeError> {
     match value {
         -16 => Ok(RefType::FuncRef),
         -17 => Ok(RefType::ExternRef),
+        -23 => Ok(RefType::ExnRef),
         index if index >= 0 => Ok(RefType::FuncRef),
         other => Err(DecodeError::UnsupportedReferenceType(other as u8)),
     }

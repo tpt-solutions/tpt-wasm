@@ -842,6 +842,7 @@ impl Configuration {
             Value::Ref(RefValue::Null(kind)) => ValueType::Ref(*kind),
             Value::Ref(RefValue::FuncRef(_)) => ValueType::Ref(RefType::FuncRef),
             Value::Ref(RefValue::ExternRef(_)) => ValueType::Ref(RefType::ExternRef),
+            Value::Ref(RefValue::ExnRef(_)) => ValueType::Ref(RefType::ExnRef),
         }
     }
 

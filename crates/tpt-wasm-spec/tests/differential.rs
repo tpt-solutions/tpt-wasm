@@ -1007,6 +1007,7 @@ fn trap_variant(trap: &Trap) -> &'static str {
         Trap::MemoryOutOfBounds => "MemoryOutOfBounds",
         Trap::TableOutOfBounds => "TableOutOfBounds",
         Trap::NullReference => "NullReference",
+        Trap::UncaughtException => "UncaughtException",
         Trap::IndirectCallTypeMismatch => "IndirectCallTypeMismatch",
         Trap::StackOverflow => "StackOverflow",
         Trap::CallDepthExceeded => "CallDepthExceeded",

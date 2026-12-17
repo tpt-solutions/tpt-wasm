@@ -5,7 +5,7 @@ use crate::execution::{DeterministicRng, ExecutionConfig};
 use crate::instr::decode_body;
 use crate::store::Store;
 use std::collections::BTreeMap;
-use tpt_wasm_types::{RefValue, Trap, Value, ValueType};
+use tpt_wasm_types::{RefValue, ReferenceType, Trap, Value, ValueType};
 
 /// The complete state of the abstract machine.
 #[derive(Debug)]
@@ -98,7 +98,8 @@ fn build_control_targets(instrs: &[crate::instr::Instr]) -> Vec<ControlTarget> {
         match instr {
             crate::instr::Instr::Block(_)
             | crate::instr::Instr::Loop(_)
-            | crate::instr::Instr::If(_) => stack.push(pc),
+            | crate::instr::Instr::If(_)
+            | crate::instr::Instr::TryTable { .. } => stack.push(pc),
             crate::instr::Instr::Else => {
                 if let Some(start) = stack.last().copied() {
                     targets[start].else_pc = Some(pc);
@@ -124,6 +125,18 @@ pub struct ControlFrame {
     pub pc_else: Option<usize>,
     pub pc_end: usize,
     pub pc_start: usize,
+    /// The catch clauses of a `try_table`, with their tags resolved to store addresses. Empty for
+    /// every other kind of control frame.
+    pub catches: Vec<ResolvedCatch>,
+}
+
+/// A catch clause once its tag is a store address, which is what an exception carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedCatch {
+    /// The tag's store address, or `None` for a catch-all clause.
+    pub tag: Option<u32>,
+    pub label: u32,
+    pub with_exnref: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +150,7 @@ pub enum ControlKind {
     Block,
     Loop,
     If,
+    TryTable,
     Function,
 }
 
@@ -206,6 +220,12 @@ fn execute_instruction(machine: &mut Machine, instruction: crate::instr::Instr) 
             call_indirect(machine, type_index, table_index)
         }
         crate::instr::Instr::Return => return_frame(machine),
+        crate::instr::Instr::Throw(index) => throw(machine, index),
+        crate::instr::Instr::ThrowRef => throw_ref(machine),
+        crate::instr::Instr::TryTable {
+            block_type,
+            catches,
+        } => enter_try_table(machine, block_type, catches),
         crate::instr::Instr::Drop => match pop_value(machine) {
             Ok(_) => Step::Continue,
             Err(step) => step,
@@ -489,8 +509,164 @@ fn enter_block(
         pc_else: target.else_pc,
         pc_end: target.end_pc,
         pc_start: start,
+        catches: Vec::new(),
     });
     Step::Continue
+}
+
+/// Enter a `try_table`: a block whose catch clauses are resolved to store addresses now, while the
+/// instance that names their tags is at hand.
+fn enter_try_table(
+    machine: &mut Machine,
+    block_type: crate::instr::BlockType,
+    catches: Vec<crate::instr::Catch>,
+) -> Step {
+    let start = machine
+        .frames
+        .last()
+        .map_or(0, |frame| frame.pc.saturating_sub(1));
+    let Some(target) = machine
+        .frames
+        .last()
+        .and_then(|frame| frame.control_targets.get(start))
+        .copied()
+    else {
+        return Step::Trap(Trap::HostFailure("missing control target".into()));
+    };
+    let mut resolved = Vec::with_capacity(catches.len());
+    for catch in catches {
+        let tag = match catch.tag {
+            Some(index) => match tag_address(machine, index) {
+                Ok(address) => Some(address),
+                Err(step) => return step,
+            },
+            None => None,
+        };
+        resolved.push(ResolvedCatch {
+            tag,
+            label: catch.label,
+            with_exnref: catch.with_exnref,
+        });
+    }
+    machine.control_stack.push(ControlFrame {
+        kind: ControlKind::TryTable,
+        block_type_arity: block_arity(&block_type),
+        stack_height: machine.operand_stack.len(),
+        pc_else: target.else_pc,
+        pc_end: target.end_pc,
+        pc_start: start,
+        catches: resolved,
+    });
+    Step::Continue
+}
+
+/// The store address of a tag, named by its index in the running instance.
+fn tag_address(machine: &Machine, index: u32) -> Result<u32, Step> {
+    let instance_index = machine
+        .frames
+        .last()
+        .map(|frame| frame.instance_idx)
+        .ok_or_else(|| Step::Trap(Trap::HostFailure("no active frame".into())))?;
+    machine
+        .store
+        .instance(instance_index)
+        .ok()
+        .and_then(|instance| instance.tag_addrs.get(index as usize).copied())
+        .ok_or_else(|| Step::Trap(Trap::HostFailure("unknown tag".into())))
+}
+
+/// `throw`: take the tag's values off the stack, record the exception, and raise it.
+fn throw(machine: &mut Machine, index: u32) -> Step {
+    let address = match tag_address(machine, index) {
+        Ok(address) => address,
+        Err(step) => return step,
+    };
+    let params = match machine.store.tag(address) {
+        Ok(tag) => tag.function_type.params.0.clone(),
+        Err(_) => return Step::Trap(Trap::HostFailure("unknown tag".into())),
+    };
+    let values = match pop_arguments(machine, &params) {
+        Ok(values) => values,
+        Err(step) => return step,
+    };
+    let exception = machine.store.add_exception(address, values);
+    raise(machine, exception)
+}
+
+/// `throw_ref`: rethrow the exception an `exnref` names. A null reference traps.
+fn throw_ref(machine: &mut Machine) -> Step {
+    match pop_value(machine) {
+        Ok(Value::Ref(RefValue::ExnRef(exception))) => raise(machine, exception),
+        Ok(Value::Ref(RefValue::Null(ReferenceType::ExnRef))) => Step::Trap(Trap::NullReference),
+        Ok(_) => Step::Trap(Trap::HostFailure(
+            "throw_ref of a non-exception reference".into(),
+        )),
+        Err(step) => step,
+    }
+}
+
+/// Unwind to the innermost `try_table` that catches the exception.
+///
+/// The current call frame's controls are searched first. A call frame with no matching clause is
+/// left, which discards its operands and control frames, and the search continues in its caller.
+/// When no frame is left the exception is uncaught, and the call traps with it.
+fn raise(machine: &mut Machine, exception: u32) -> Step {
+    let tag = match machine.store.exception(exception) {
+        Ok(thrown) => thrown.tag,
+        Err(_) => return Step::Trap(Trap::HostFailure("unknown exception".into())),
+    };
+    loop {
+        let Some(frame) = machine.frames.last() else {
+            return Step::Trap(Trap::UncaughtException);
+        };
+        let base = frame.control_base;
+        let handler = (base..machine.control_stack.len()).rev().find_map(|index| {
+            let control = &machine.control_stack[index];
+            if control.kind != ControlKind::TryTable {
+                return None;
+            }
+            control
+                .catches
+                .iter()
+                .position(|catch| catch.tag.is_none() || catch.tag == Some(tag))
+                .map(|clause| (index, clause))
+        });
+        if let Some((index, clause)) = handler {
+            let control = machine.control_stack[index].clone();
+            let catch = control.catches[clause].clone();
+            machine.control_stack.truncate(index);
+            machine.operand_stack.truncate(control.stack_height);
+            if catch.tag.is_some() {
+                let values = match machine.store.exception(exception) {
+                    Ok(thrown) => thrown.values.clone(),
+                    Err(_) => return Step::Trap(Trap::HostFailure("unknown exception".into())),
+                };
+                for value in values {
+                    if let Step::Trap(trap) = push_value(machine, value) {
+                        return Step::Trap(trap);
+                    }
+                }
+            }
+            if catch.with_exnref {
+                if let Step::Trap(trap) =
+                    push_value(machine, Value::Ref(RefValue::ExnRef(exception)))
+                {
+                    return Step::Trap(trap);
+                }
+            }
+            return branch(machine, catch.label);
+        }
+        if machine.frames.len() == 1 {
+            return Step::Trap(Trap::UncaughtException);
+        }
+        let stack_height = machine
+            .control_stack
+            .get(base)
+            .map_or(0, |control| control.stack_height);
+        machine.control_stack.truncate(base);
+        machine.operand_stack.truncate(stack_height);
+        machine.frames.pop();
+    }
 }
 
 fn enter_if(machine: &mut Machine, block_type: crate::instr::BlockType) -> Step {
@@ -518,6 +694,7 @@ fn enter_if(machine: &mut Machine, block_type: crate::instr::BlockType) -> Step 
             pc_else: target.else_pc,
             pc_end: target.end_pc,
             pc_start: start,
+            catches: Vec::new(),
         });
     } else if target.else_pc.is_some() {
         machine.control_stack.push(ControlFrame {
@@ -527,6 +704,7 @@ fn enter_if(machine: &mut Machine, block_type: crate::instr::BlockType) -> Step 
             pc_else: target.else_pc,
             pc_end: target.end_pc,
             pc_start: start,
+            catches: Vec::new(),
         });
         if let Some(frame) = machine.frames.last_mut() {
             frame.pc = target.else_pc.unwrap_or(target.end_pc).saturating_add(1);
@@ -647,6 +825,7 @@ fn pop_arguments(machine: &mut Machine, types: &[ValueType]) -> Result<Vec<Value
                 RefValue::Null(kind) => *kind,
                 RefValue::FuncRef(_) => tpt_wasm_types::RefType::FuncRef,
                 RefValue::ExternRef(_) => tpt_wasm_types::RefType::ExternRef,
+                RefValue::ExnRef(_) => tpt_wasm_types::RefType::ExnRef,
             }),
         };
         if actual != *expected {
@@ -1572,6 +1751,7 @@ fn runtime_value_type(value: &Value) -> ValueType {
             RefValue::Null(kind) => *kind,
             RefValue::FuncRef(_) => tpt_wasm_types::RefType::FuncRef,
             RefValue::ExternRef(_) => tpt_wasm_types::RefType::ExternRef,
+            RefValue::ExnRef(_) => tpt_wasm_types::RefType::ExnRef,
         }),
     }
 }
@@ -2316,6 +2496,7 @@ impl Machine {
             pc_else: None,
             pc_end: function_end,
             pc_start: 0,
+            catches: Vec::new(),
         });
         self.frames.push(frame);
         Ok(())
@@ -2387,6 +2568,7 @@ mod tests {
         store
             .add_instance(Instance {
                 module_types: Vec::new(),
+                tag_addrs: Vec::new(),
                 func_addrs: Vec::new(),
                 table_addrs: Vec::new(),
                 memory_addrs: Vec::new(),
@@ -2506,6 +2688,7 @@ mod tests {
         store
             .add_instance(Instance {
                 module_types: Vec::new(),
+                tag_addrs: Vec::new(),
                 func_addrs: Vec::new(),
                 table_addrs: Vec::new(),
                 memory_addrs: vec![memory],
@@ -2574,6 +2757,7 @@ mod tests {
         store
             .add_instance(Instance {
                 module_types: Vec::new(),
+                tag_addrs: Vec::new(),
                 func_addrs: Vec::new(),
                 table_addrs: Vec::new(),
                 memory_addrs: vec![memory],
@@ -2697,6 +2881,7 @@ mod tests {
         let instance = store
             .add_instance(Instance {
                 module_types: vec![callee_type.clone(), caller_type.clone()],
+                tag_addrs: Vec::new(),
                 func_addrs: vec![callee, callee],
                 table_addrs: vec![],
                 memory_addrs: vec![],
@@ -2751,6 +2936,7 @@ mod tests {
         let instance = store
             .add_instance(Instance {
                 module_types: vec![host_type],
+                tag_addrs: Vec::new(),
                 func_addrs: vec![host],
                 table_addrs: vec![],
                 memory_addrs: vec![],
@@ -3019,5 +3205,171 @@ mod tests {
             store.set_global(global, Value::I32(2)),
             Err(StoreError::ImmutableGlobal(global))
         );
+    }
+
+    /// A store with one instance whose tags are the given types, in order.
+    fn store_with_tags(tags: &[FunctionType]) -> Store {
+        let mut store = Store::default();
+        let tag_addrs = tags.iter().map(|tag| store.add_tag(tag.clone())).collect();
+        store
+            .add_instance(Instance {
+                module_types: Vec::new(),
+                tag_addrs,
+                func_addrs: Vec::new(),
+                table_addrs: Vec::new(),
+                memory_addrs: Vec::new(),
+                global_addrs: Vec::new(),
+                data_addrs: Vec::new(),
+                elem_addrs: Vec::new(),
+            })
+            .unwrap();
+        store
+    }
+
+    fn run_frame(store: Store, instrs: Vec<Instr>, return_arity: usize) -> Step {
+        let mut machine = Machine::with_store(store);
+        machine
+            .push_frame(Frame::new(0, 0, Vec::new(), instrs, return_arity))
+            .unwrap();
+        machine.run()
+    }
+
+    #[test]
+    fn a_thrown_value_is_delivered_to_a_matching_catch() {
+        let i32_tag = function_type(vec![ValueType::I32], Vec::new());
+        let store = store_with_tags(&[i32_tag]);
+        // `try_table (result i32) (catch 0 0) (i32.const 7) (throw 0)` in a function returning i32.
+        // The argument is pushed inside the try, so the catch must carry it out of the try.
+        let instrs = vec![
+            Instr::TryTable {
+                block_type: BlockType::Value(ValueType::I32),
+                catches: vec![crate::instr::Catch {
+                    tag: Some(0),
+                    label: 0,
+                    with_exnref: false,
+                }],
+            },
+            Instr::I32Const(7),
+            Instr::Throw(0),
+            Instr::End,
+            Instr::End,
+        ];
+        assert_eq!(
+            run_frame(store, instrs, 1),
+            Step::Return(vec![Value::I32(7)])
+        );
+    }
+
+    #[test]
+    fn a_catch_ref_passes_the_exception_as_an_exnref() {
+        let store = store_with_tags(&[function_type(Vec::new(), Vec::new())]);
+        let instrs = vec![
+            Instr::Block(BlockType::Value(ValueType::Ref(RefType::ExnRef))),
+            Instr::TryTable {
+                block_type: BlockType::Empty,
+                catches: vec![crate::instr::Catch {
+                    tag: Some(0),
+                    label: 0,
+                    with_exnref: true,
+                }],
+            },
+            Instr::Throw(0),
+            Instr::End,
+            Instr::End,
+            Instr::End,
+        ];
+        assert_eq!(
+            run_frame(store, instrs, 1),
+            Step::Return(vec![Value::Ref(RefValue::ExnRef(0))])
+        );
+    }
+
+    #[test]
+    fn throw_ref_rethrows_to_an_outer_catch_all() {
+        let store = store_with_tags(&[function_type(Vec::new(), Vec::new())]);
+        let instrs = vec![
+            Instr::Block(BlockType::Empty),
+            Instr::TryTable {
+                block_type: BlockType::Empty,
+                catches: vec![crate::instr::Catch {
+                    tag: None,
+                    label: 0,
+                    with_exnref: false,
+                }],
+            },
+            Instr::Block(BlockType::Value(ValueType::Ref(RefType::ExnRef))),
+            Instr::TryTable {
+                block_type: BlockType::Empty,
+                catches: vec![crate::instr::Catch {
+                    tag: Some(0),
+                    label: 0,
+                    with_exnref: true,
+                }],
+            },
+            Instr::Throw(0),
+            Instr::End,
+            Instr::End,
+            Instr::ThrowRef,
+            Instr::End,
+            Instr::End,
+            Instr::I32Const(9),
+            Instr::End,
+        ];
+        assert_eq!(
+            run_frame(store, instrs, 1),
+            Step::Return(vec![Value::I32(9)])
+        );
+    }
+
+    #[test]
+    fn an_exception_unwinds_through_a_call_to_the_caller_s_catch() {
+        let tag = function_type(vec![ValueType::I32], Vec::new());
+        let mut store = store_with_tags(std::slice::from_ref(&tag));
+        let callee_type = function_type(Vec::new(), Vec::new());
+        let callee = store
+            .add_wasm_function(
+                0,
+                1,
+                callee_type,
+                vec![Instr::I32Const(5), Instr::Throw(0), Instr::End],
+                Vec::new(),
+            )
+            .unwrap();
+        store.instances[0].func_addrs = vec![callee];
+        let instrs = vec![
+            Instr::TryTable {
+                block_type: BlockType::Value(ValueType::I32),
+                catches: vec![crate::instr::Catch {
+                    tag: Some(0),
+                    label: 0,
+                    with_exnref: false,
+                }],
+            },
+            Instr::Call(0),
+            Instr::I32Const(1),
+            Instr::End,
+            Instr::End,
+        ];
+        assert_eq!(
+            run_frame(store, instrs, 1),
+            Step::Return(vec![Value::I32(5)])
+        );
+    }
+
+    #[test]
+    fn an_exception_no_clause_catches_is_uncaught() {
+        let store = store_with_tags(&[function_type(Vec::new(), Vec::new())]);
+        let instrs = vec![Instr::Throw(0), Instr::End];
+        assert_eq!(
+            run_frame(store, instrs, 0),
+            Step::Trap(Trap::UncaughtException)
+        );
+    }
+
+    #[test]
+    fn throw_ref_of_a_null_exnref_traps() {
+        let store = store_with_tags(&[]);
+        let instrs = vec![Instr::RefNull(RefType::ExnRef), Instr::ThrowRef, Instr::End];
+        assert_eq!(run_frame(store, instrs, 0), Step::Trap(Trap::NullReference));
     }
 }

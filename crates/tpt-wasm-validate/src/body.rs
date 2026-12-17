@@ -14,6 +14,8 @@ pub(crate) enum ControlKind {
     Block,
     Loop,
     If,
+    /// A `try_table`: a block whose label is also the target of its catch clauses.
+    TryTable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +253,7 @@ fn block_type(reader: &mut Reader<'_>) -> Result<Vec<ValueType>, ValidationError
         // travel through a block's label.
         0x70 => Ok(vec![ValueType::Ref(RefType::FuncRef)]),
         0x6f => Ok(vec![ValueType::Ref(RefType::ExternRef)]),
+        0x69 => Ok(vec![ValueType::Ref(RefType::ExnRef)]),
         _ => Err(ValidationError::InvalidBlockType),
     }
 }
@@ -572,6 +575,70 @@ fn control_instruction(
     Ok(())
 }
 
+/// The tag type a `throw` or a catch clause names. A tag index past the module's tags is refused.
+fn tag_type(index: u32, module: &ModuleContext) -> Result<&FunctionType, ValidationError> {
+    module
+        .tag_types
+        .get(index as usize)
+        .ok_or(ValidationError::UnknownTag(index))
+}
+
+/// `throw`, `throw_ref` and `try_table`: the exception-handling instructions.
+fn exception_instruction(
+    opcode: u8,
+    reader: &mut Reader<'_>,
+    stack: &mut Vec<Option<ValueType>>,
+    controls: &mut Vec<ControlFrame>,
+    module: &ModuleContext,
+) -> Result<(), ValidationError> {
+    match opcode {
+        0x08 => {
+            let index = reader.u32()?;
+            let params = tag_type(index, module)?.params.0.clone();
+            pop_values(stack, controls, &params)?;
+            set_unreachable(stack, controls);
+        }
+        0x0a => {
+            pop_value(stack, controls, Some(ValueType::Ref(RefType::ExnRef)))?;
+            set_unreachable(stack, controls);
+        }
+        0x1f => {
+            let end_types = block_type(reader)?;
+            let count = reader.u32()?;
+            if count as usize > reader.remaining() {
+                return Err(ValidationError::InvalidBody(
+                    "catch list is larger than the remaining body".into(),
+                ));
+            }
+            // A catch clause names a label of the enclosing controls, so the label types are read
+            // before the try frame is entered.
+            for _ in 0..count {
+                let kind = reader.byte()?;
+                let expected = match kind {
+                    0x00 | 0x01 => {
+                        let tag = tag_type(reader.u32()?, module)?;
+                        let mut types = tag.params.0.clone();
+                        if kind == 0x01 {
+                            types.push(ValueType::Ref(RefType::ExnRef));
+                        }
+                        types
+                    }
+                    0x02 => Vec::new(),
+                    0x03 => vec![ValueType::Ref(RefType::ExnRef)],
+                    _ => return Err(ValidationError::InvalidBody("unknown catch kind".into())),
+                };
+                let label = reader.u32()?;
+                if label_types(controls, label)? != expected {
+                    return Err(ValidationError::InvalidBranchTypes);
+                }
+            }
+            enter_control(stack, controls, ControlKind::TryTable, end_types);
+        }
+        _ => return Err(ValidationError::InvalidInstruction(opcode)),
+    }
+    Ok(())
+}
+
 fn variable_instruction(
     opcode: u8,
     reader: &mut Reader<'_>,
@@ -822,6 +889,7 @@ fn reference_type(reader: &mut Reader<'_>) -> Result<RefType, ValidationError> {
     match reader.byte()? {
         0x70 => Ok(RefType::FuncRef),
         0x6f => Ok(RefType::ExternRef),
+        0x69 => Ok(RefType::ExnRef),
         other => Err(ValidationError::InvalidBody(format!(
             "invalid reference type {other:#04x}"
         ))),
@@ -990,7 +1058,11 @@ pub(crate) fn validate_instruction(
     module: &ModuleContext,
 ) -> Result<(), ValidationError> {
     match opcode {
+        0x00..=0x0f if matches!(opcode, 0x08 | 0x0a) => {
+            exception_instruction(opcode, reader, stack, controls, module)
+        }
         0x00..=0x0f => control_instruction(opcode, reader, stack, controls),
+        0x1f => exception_instruction(opcode, reader, stack, controls, module),
         0x10 | 0x11 => call_instruction(opcode, reader, stack, controls, module),
         0x1a | 0x1b | 0x20..=0x24 => {
             variable_instruction(opcode, reader, stack, controls, locals, module)

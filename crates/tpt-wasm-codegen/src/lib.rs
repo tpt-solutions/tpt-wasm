@@ -4088,6 +4088,7 @@ fn exec_op(
                     tpt_wasm_types::RefValue::ExternRef(_) => {
                         tpt_wasm_types::ReferenceType::ExternRef
                     }
+                    tpt_wasm_types::RefValue::ExnRef(_) => tpt_wasm_types::ReferenceType::ExnRef,
                     tpt_wasm_types::RefValue::Null(kind) => *kind,
                 };
                 if kind != table.element_type {
@@ -4731,6 +4732,7 @@ fn value_type(value: &Value) -> ValueType {
             tpt_wasm_types::RefValue::Null(kind) => *kind,
             tpt_wasm_types::RefValue::FuncRef(_) => tpt_wasm_types::RefType::FuncRef,
             tpt_wasm_types::RefValue::ExternRef(_) => tpt_wasm_types::RefType::ExternRef,
+            tpt_wasm_types::RefValue::ExnRef(_) => tpt_wasm_types::RefType::ExnRef,
         }),
     }
 }
@@ -6801,6 +6803,7 @@ mod tests {
             .add_instance(Instance {
                 module_types: module.types.clone(),
                 func_addrs,
+                tag_addrs: Vec::new(),
                 table_addrs,
                 memory_addrs,
                 global_addrs,

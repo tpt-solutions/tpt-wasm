@@ -26,6 +26,8 @@ pub enum RefValue {
     Null(ReferenceType),
     FuncRef(u32),
     ExternRef(u64),
+    /// An exception reference: the store address of an exception instance.
+    ExnRef(u32),
 }
 
 /// A WebAssembly value type.
@@ -44,6 +46,8 @@ pub enum ValueType {
 pub enum ReferenceType {
     FuncRef,
     ExternRef,
+    /// `exnref`, the reference to a caught exception that `throw_ref` rethrows.
+    ExnRef,
 }
 
 /// Backwards-compatible short name used by the structural format.
@@ -129,6 +133,8 @@ pub enum Trap {
     MemoryOutOfBounds,
     TableOutOfBounds,
     NullReference,
+    /// An exception was thrown and no `try_table` in the call stack catches it.
+    UncaughtException,
     IndirectCallTypeMismatch,
     StackOverflow,
     CallDepthExceeded,

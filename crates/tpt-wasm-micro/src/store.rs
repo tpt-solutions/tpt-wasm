@@ -21,6 +21,8 @@ pub enum StoreError {
     UnknownGlobal(u32),
     UnknownFunction(u32),
     UnknownInstance(u32),
+    UnknownTag(u32),
+    UnknownException(u32),
     TypeMismatch {
         expected: ValueType,
         actual: ValueType,
@@ -54,6 +56,12 @@ pub struct Store {
     pub globals: Vec<GlobalInstance>,
     pub functions: Vec<FuncInstance>,
     pub instances: Vec<Instance>,
+    /// Each tag, by store address. A tag is identified by its address, so an import matches the
+    /// one tag it was exported from, and a catch clause matches by address too.
+    pub tags: Vec<TagInstance>,
+    /// Each exception that has been thrown, by store address. An `exnref` names one of these, so a
+    /// caught exception can be rethrown later.
+    pub exceptions: Vec<ExceptionInstance>,
     pub limits: ResourceLimits,
 }
 
@@ -73,8 +81,36 @@ impl Store {
             globals: Vec::new(),
             functions: Vec::new(),
             instances: Vec::new(),
+            tags: Vec::new(),
+            exceptions: Vec::new(),
             limits,
         }
+    }
+
+    /// Allocate a tag of the given type, returning its store address.
+    pub fn add_tag(&mut self, function_type: FunctionType) -> u32 {
+        let address = self.tags.len() as u32;
+        self.tags.push(TagInstance { function_type });
+        address
+    }
+
+    pub fn tag(&self, address: u32) -> Result<&TagInstance, StoreError> {
+        self.tags
+            .get(address as usize)
+            .ok_or(StoreError::UnknownTag(address))
+    }
+
+    /// Record a thrown exception carrying `values` under the tag at `tag`, returning its address.
+    pub fn add_exception(&mut self, tag: u32, values: Vec<Value>) -> u32 {
+        let address = self.exceptions.len() as u32;
+        self.exceptions.push(ExceptionInstance { tag, values });
+        address
+    }
+
+    pub fn exception(&self, address: u32) -> Result<&ExceptionInstance, StoreError> {
+        self.exceptions
+            .get(address as usize)
+            .ok_or(StoreError::UnknownException(address))
     }
 
     pub fn allocate_memory(
@@ -276,6 +312,7 @@ fn value_type(value: &Value) -> ValueType {
             RefValue::Null(kind) => *kind,
             RefValue::FuncRef(_) => RefType::FuncRef,
             RefValue::ExternRef(_) => RefType::ExternRef,
+            RefValue::ExnRef(_) => RefType::ExnRef,
         }),
     }
 }
@@ -321,6 +358,7 @@ mod tests {
     fn empty_instance() -> Instance {
         Instance {
             module_types: Vec::new(),
+            tag_addrs: Vec::new(),
             func_addrs: Vec::new(),
             table_addrs: Vec::new(),
             memory_addrs: Vec::new(),
@@ -550,6 +588,7 @@ impl TableInstance {
             RefValue::Null(kind) => kind,
             RefValue::FuncRef(_) => RefType::FuncRef,
             RefValue::ExternRef(_) => RefType::ExternRef,
+            RefValue::ExnRef(_) => RefType::ExnRef,
         };
         if actual != self.element_type {
             return Err(StoreError::InvalidReferenceType);
@@ -605,10 +644,25 @@ pub struct HostFuncInstance {
     pub name: String,
 }
 
+/// A tag: the type of the values an exception of this tag carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagInstance {
+    pub function_type: FunctionType,
+}
+
+/// A thrown exception: the tag it was thrown under, and the values it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExceptionInstance {
+    pub tag: u32,
+    pub values: Vec<Value>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub module_types: Vec<FunctionType>,
     pub func_addrs: Vec<u32>,
+    /// The tags of the module, by store address, in module order.
+    pub tag_addrs: Vec<u32>,
     pub table_addrs: Vec<u32>,
     pub memory_addrs: Vec<u32>,
     pub global_addrs: Vec<u32>,

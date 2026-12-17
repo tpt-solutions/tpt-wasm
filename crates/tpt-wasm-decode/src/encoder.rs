@@ -89,7 +89,7 @@ fn write_limits(limits: Limits, output: &mut Vec<u8>) -> Result<(), EncodeError>
 fn write_table_type(table_type: TableType, output: &mut Vec<u8>) -> Result<(), EncodeError> {
     match table_type.element_type {
         RefType::FuncRef => output.push(0x70),
-        RefType::ExternRef => return Err(EncodeError::UnsupportedReferenceType),
+        RefType::ExternRef | RefType::ExnRef => return Err(EncodeError::UnsupportedReferenceType),
     }
     write_limits(table_type.limits, output)
 }

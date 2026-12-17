@@ -52,8 +52,12 @@
 //!   `0xfc`-prefixed truncations (`InvalidInstruction(252)`).
 //! - `extended_const` -- `global.wast` needs arithmetic inside a global
 //!   initializer (`InvalidOpcode(108)`), and `spectest`'s globals.
-//! - `exceptions` -- `imports.wast` needs the tag section
-//!   (`InvalidSectionId(13)`); `unwind.wast` is the proposal outright.
+//! - `exceptions` -- the tag section now decodes, and the interpreter runs
+//!   `throw`, `try_table` and `throw_ref`. The four exception files in
+//!   `testdata/exceptions/` are vendored but not registered: `throw.wast` and
+//!   `throw_ref.wast` need multi-value block types, and `try_table.wast` needs
+//!   those too and typed references, and `tag.wast` needs `rec` groups.
+//!   `unwind.wast` is the proposal outright.
 //! - `typed_references` -- `local_init.wast` needs `(ref null extern)`.
 //! - `names.wast` contains identifiers with bidirectional-control Unicode
 //!   characters that the `wast` crate's lexer refuses outright, before this

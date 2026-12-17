@@ -519,6 +519,30 @@ impl fmt::Debug for LinkerDefinition {
 struct ExternalExport {
     context: RuntimeContext,
     address: u32,
+    /// What kind of thing the export is, so an import of another kind is refused at link time.
+    kind: ExternKind,
+}
+
+/// The kind of an external definition: the four kinds of import, plus a tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExternKind {
+    Function,
+    Table,
+    Memory,
+    Global,
+    Tag,
+}
+
+impl ExternKind {
+    fn of(desc: ExportDesc) -> Self {
+        match desc {
+            ExportDesc::Function(_) => ExternKind::Function,
+            ExportDesc::Table(_) => ExternKind::Table,
+            ExportDesc::Memory(_) => ExternKind::Memory,
+            ExportDesc::Global(_) => ExternKind::Global,
+            ExportDesc::Tag(_) => ExternKind::Tag,
+        }
+    }
 }
 
 impl fmt::Debug for ExternalExport {
@@ -591,6 +615,7 @@ impl Linker {
                 LinkerDefinition::Instance(ExternalExport {
                     context: instance.context.clone(),
                     address,
+                    kind: ExternKind::of(*desc),
                 }),
             ));
         }
@@ -631,6 +656,7 @@ impl Linker {
             LinkerDefinition::Instance(ExternalExport {
                 context: instance.context.clone(),
                 address,
+                kind: ExternKind::of(desc),
             }),
         );
         Ok(self)
@@ -697,7 +723,11 @@ impl Engine {
         // same portable executor -- so the two can be compared directly, and
         // `docs/compiler/optimization.md` records which clause of the
         // optimization contract is discharged by which mechanism.
-        if !config.features.mvp || config.features.non_mvp_enabled() {
+        // Exception handling is a feature the interpreter runs; the compiled tiers refuse it per
+        // function. It is checked here with the rest, so enabling it alone is allowed.
+        let mut other_features = config.features;
+        other_features.exception_handling = false;
+        if !config.features.mvp || other_features.non_mvp_enabled() {
             return Err(RuntimeError::UnsupportedFeature(
                 "requested WebAssembly feature",
             ));
@@ -877,6 +907,7 @@ fn value_type(value: &Value) -> ValueType {
             RefValue::Null(kind) => *kind,
             RefValue::FuncRef(_) => tpt_wasm_types::RefType::FuncRef,
             RefValue::ExternRef(_) => tpt_wasm_types::RefType::ExternRef,
+            RefValue::ExnRef(_) => tpt_wasm_types::RefType::ExnRef,
         }),
     }
 }
@@ -1054,13 +1085,35 @@ fn export_address(
         ExportDesc::Table(index) => instance.table_addrs.get(index as usize).copied(),
         ExportDesc::Memory(index) => instance.memory_addrs.get(index as usize).copied(),
         ExportDesc::Global(index) => instance.global_addrs.get(index as usize).copied(),
-        ExportDesc::Tag(_) => {
-            return Err(RuntimeError::UnsupportedFeature("exception-handling tags"))
-        }
+        ExportDesc::Tag(index) => instance.tag_addrs.get(index as usize).copied(),
     };
     result.ok_or(RuntimeError::Store(StoreError::UnknownInstance(
         instance_index,
     )))
+}
+
+/// Whether a module uses exception handling: it declares or imports a tag, exports one, or has a
+/// function that throws or catches. Such a module is refused unless the feature is enabled.
+fn module_uses_exceptions(module: &Module) -> bool {
+    !module.tags.is_empty()
+        || module
+            .imports
+            .iter()
+            .any(|import| matches!(import.desc, ImportDesc::Tag(_)))
+        || module
+            .exports
+            .iter()
+            .any(|export| matches!(export.desc, ExportDesc::Tag(_)))
+        || module.functions.iter().any(|function| {
+            decode_body(&function.body).is_ok_and(|instrs| {
+                instrs.iter().any(|instr| {
+                    matches!(
+                        instr,
+                        Instr::Throw(_) | Instr::ThrowRef | Instr::TryTable { .. }
+                    )
+                })
+            })
+        })
 }
 
 /// The external type of an exported function.
@@ -1460,6 +1513,7 @@ fn instantiate_module(
     let mut table_addrs = Vec::new();
     let mut memory_addrs = Vec::new();
     let mut global_addrs = Vec::new();
+    let mut tag_addrs = Vec::new();
     let mut pending_host_functions = Vec::new();
     // Maps each import the baseline will call to the same synthesized callback
     // name Micro resolves it to, so both backends reach one implementation.
@@ -1471,6 +1525,9 @@ fn instantiate_module(
     // in whether the optimizer ran. Treating them the same here is what makes
     // them comparable.
     let baseline_mode = config.engine_mode != EngineMode::Micro;
+    if !config.features.exception_handling && module_uses_exceptions(&module) {
+        return Err(RuntimeError::UnsupportedFeature("exception handling"));
+    }
 
     for import in &module.imports {
         let definition = linker
@@ -1511,6 +1568,9 @@ fn instantiate_module(
                             .push((format!("{}::{}", import.module, import.name), callback_name));
                     }
                     LinkerDefinition::Instance(export) => {
+                        if export.kind != ExternKind::Function {
+                            return Err(incompatible(import, "definition is not a function"));
+                        }
                         // Under the baseline, a cross-instance import is reached through the host boundary, which
                         // runs the other instance's function by its store address. See the foreign binding below.
                         same_context(&context, export)?;
@@ -1536,6 +1596,9 @@ fn instantiate_module(
                 let LinkerDefinition::Instance(export) = definition else {
                     return Err(incompatible(import, "definition is not a table"));
                 };
+                if export.kind != ExternKind::Table {
+                    return Err(incompatible(import, "definition is not a table"));
+                }
                 same_context(&context, export)?;
                 let mut actual = external_table_type(&store, export.address)?;
                 // A table a baseline instance holds is grown in its own copy, so the size an
@@ -1566,6 +1629,9 @@ fn instantiate_module(
                 let LinkerDefinition::Instance(export) = definition else {
                     return Err(incompatible(import, "definition is not a memory"));
                 };
+                if export.kind != ExternKind::Memory {
+                    return Err(incompatible(import, "definition is not a memory"));
+                }
                 same_context(&context, export)?;
                 let actual = external_memory_type(&context, &store, export.address)?;
                 if !limits_match(&actual.limits, &expected.limits) {
@@ -1580,6 +1646,9 @@ fn instantiate_module(
                 let LinkerDefinition::Instance(export) = definition else {
                     return Err(incompatible(import, "definition is not a global"));
                 };
+                if export.kind != ExternKind::Global {
+                    return Err(incompatible(import, "definition is not a global"));
+                }
                 same_context(&context, export)?;
                 let actual = external_global_type(&store, export.address)?;
                 if &actual != expected {
@@ -1590,10 +1659,30 @@ fn instantiate_module(
                 }
                 global_addrs.push(export.address);
             }
-            ImportDesc::Tag(_) => {
-                return Err(RuntimeError::UnsupportedFeature("exception-handling tags"))
+            ImportDesc::Tag(expected) => {
+                let LinkerDefinition::Instance(export) = definition else {
+                    return Err(incompatible(import, "definition is not a tag"));
+                };
+                if export.kind != ExternKind::Tag {
+                    return Err(incompatible(import, "definition is not a tag"));
+                }
+                same_context(&context, export)?;
+                let actual = store.tag(export.address)?.function_type.clone();
+                if actual != expected.function_type {
+                    return Err(incompatible(
+                        import,
+                        format!("expected {expected:?}, got {actual:?}"),
+                    ));
+                }
+                tag_addrs.push(export.address);
             }
         }
+    }
+
+    // A module's own tags are new in this store: each is a distinct tag, so an exception thrown
+    // under one is caught only by a clause that names that same tag.
+    for tag in &module.tags {
+        tag_addrs.push(store.add_tag(tag.tag_type.function_type.clone()));
     }
 
     for table in &module.tables {
@@ -1809,6 +1898,7 @@ fn instantiate_module(
     let store_instance = StoreInstance {
         module_types: module.types.clone(),
         func_addrs,
+        tag_addrs,
         table_addrs,
         memory_addrs,
         global_addrs,

@@ -27,6 +27,15 @@ pub enum Instr {
     Return,
     Call(u32),
     CallIndirect(u32, u32),
+    /// `throw`: raise an exception of the named tag, carrying the values the tag takes.
+    Throw(u32),
+    /// `throw_ref`: rethrow the exception an `exnref` on the stack names.
+    ThrowRef,
+    /// `try_table`: a block whose catch clauses transfer control to a label when an exception matches.
+    TryTable {
+        block_type: BlockType,
+        catches: Vec<Catch>,
+    },
 
     // Reference
     RefNull(tpt_wasm_types::RefType),
@@ -261,6 +270,17 @@ pub enum BlockType {
     FunctionType(u32),
 }
 
+/// One catch clause of a `try_table`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Catch {
+    /// The tag this clause catches, or `None` for `catch_all` and `catch_all_ref`.
+    pub tag: Option<u32>,
+    /// The label control transfers to when the clause matches.
+    pub label: u32,
+    /// Whether the clause also passes the exception as an `exnref`.
+    pub with_exnref: bool,
+}
+
 /// Branch table for br_table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrTable {
@@ -285,6 +305,7 @@ pub enum InstrDecodeError {
     InvalidBlockType,
     InvalidValueType(u8),
     InvalidReferenceType(u8),
+    InvalidCatchKind(u8),
     InvalidMemoryIndex(u8),
     TrailingBytes,
 }
@@ -463,8 +484,11 @@ fn decode_instruction(reader: &mut BodyReader<'_>) -> Result<Instr, InstrDecodeE
         0x03 => Instr::Loop(decode_block_type(reader)?),
         0x04 => Instr::If(decode_block_type(reader)?),
         0x05 => Instr::Else,
+        0x08 => Instr::Throw(reader.u32()?),
+        0x0a => Instr::ThrowRef,
         0x0b => Instr::End,
         0x0c => Instr::Br(reader.u32()?),
+        0x1f => decode_try_table(reader)?,
         0x0d => Instr::BrIf(reader.u32()?),
         0x0e => {
             let count = reader.u32()?;
@@ -530,6 +554,7 @@ fn decode_block_type(reader: &mut BodyReader<'_>) -> Result<BlockType, InstrDeco
         // travel through a block's label.
         0x70 => Ok(BlockType::Value(ValueType::Ref(RefType::FuncRef))),
         0x6f => Ok(BlockType::Value(ValueType::Ref(RefType::ExternRef))),
+        0x69 => Ok(BlockType::Value(ValueType::Ref(RefType::ExnRef))),
         _ => Err(InstrDecodeError::InvalidBlockType),
     }
 }
@@ -538,8 +563,47 @@ fn decode_ref_type(byte: u8) -> Result<RefType, InstrDecodeError> {
     match byte {
         0x70 => Ok(RefType::FuncRef),
         0x6f => Ok(RefType::ExternRef),
+        0x69 => Ok(RefType::ExnRef),
         _ => Err(InstrDecodeError::InvalidReferenceType(byte)),
     }
+}
+
+/// `try_table`: its block type, then the catch clauses, each a kind byte and its immediates.
+fn decode_try_table(reader: &mut BodyReader<'_>) -> Result<Instr, InstrDecodeError> {
+    let block_type = decode_block_type(reader)?;
+    let count = reader.u32()?;
+    let mut catches = Vec::new();
+    for _ in 0..count {
+        let kind = reader.byte()?;
+        let catch = match kind {
+            0x00 => Catch {
+                tag: Some(reader.u32()?),
+                label: reader.u32()?,
+                with_exnref: false,
+            },
+            0x01 => Catch {
+                tag: Some(reader.u32()?),
+                label: reader.u32()?,
+                with_exnref: true,
+            },
+            0x02 => Catch {
+                tag: None,
+                label: reader.u32()?,
+                with_exnref: false,
+            },
+            0x03 => Catch {
+                tag: None,
+                label: reader.u32()?,
+                with_exnref: true,
+            },
+            other => return Err(InstrDecodeError::InvalidCatchKind(other)),
+        };
+        catches.push(catch);
+    }
+    Ok(Instr::TryTable {
+        block_type,
+        catches,
+    })
 }
 
 fn decode_mem_arg(reader: &mut BodyReader<'_>) -> Result<MemArg, InstrDecodeError> {

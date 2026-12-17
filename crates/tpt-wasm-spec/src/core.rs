@@ -19,9 +19,11 @@
 //! second, self-written implementation of the format.
 //!
 //! Directives this harness does not drive to completion -- `assert_malformed`,
-//! `assert_invalid`, `assert_unlinkable`, and the exception/thread/component
-//! directives -- are reported as [`CoreOutcome::Skipped`] rather than being
-//! silently ignored, so a suite's coverage is visible in its case list.
+//! `assert_invalid`, and the thread/component directives -- are reported as
+//! [`CoreOutcome::Skipped`] rather than being silently ignored, so a suite's
+//! coverage is visible in its case list. `assert_unlinkable` and
+//! `assert_exception` are run: a link failure and an uncaught exception are the
+//! outcomes they require.
 //!
 //! [`run_core_suite_with`] chooses the execution backend, so the same directives
 //! can be run through `Micro` and through the compiled baseline. Everything
@@ -164,6 +166,10 @@ pub enum CoreOutcome {
     Returned,
     /// An `assert_trap` / `assert_exhaustion` invocation trapped, as required.
     Trapped,
+    /// An `assert_exception` invocation ended with an uncaught exception, as required.
+    Thrown,
+    /// An `assert_unlinkable` module was refused at link time, as required.
+    Unlinked,
     /// This harness does not run this directive.
     Skipped(&'static str),
     /// The directive ran, but not the way it was supposed to.
@@ -198,10 +204,13 @@ pub fn run_core_suite_with(source: &str, mode: EngineMode) -> Result<Vec<CoreCas
     let buf = ParseBuffer::new(source).map_err(|error| error.to_string())?;
     let wast: Wast = wast::parser::parse(&buf).map_err(|error| error.to_string())?;
 
-    let config = Config {
+    let mut config = Config {
         engine_mode: mode,
         ..Config::default()
     };
+    // The exception-handling proposal is on for the Core suite: its tags and `try_table` are run by
+    // the interpreter, and the compiled tiers refuse them per function.
+    config.features.exception_handling = true;
     let mut engine = Engine::new(config).map_err(|error| error.to_string())?;
     // Installed before any directive runs, so a module's very first `spectest`
     // import links the way the reference interpreter's runner provides it.
@@ -376,12 +385,39 @@ impl Runner {
                 "assert_invalid_custom",
                 CoreOutcome::Skipped("assert_invalid_custom"),
             ),
-            WastDirective::AssertUnlinkable { .. } => (
-                "assert_unlinkable",
-                CoreOutcome::Skipped("assert_unlinkable"),
-            ),
-            WastDirective::AssertException { .. } => {
-                ("assert_exception", CoreOutcome::Skipped("assert_exception"))
+            WastDirective::AssertUnlinkable { mut module, .. } => {
+                let outcome = match module.encode() {
+                    Err(error) => {
+                        CoreOutcome::Failed(format!("could not encode module text: {error}"))
+                    }
+                    Ok(bytes) => match self.engine.instantiate_bytes(&bytes) {
+                        Err(
+                            RuntimeError::MissingImport { .. }
+                            | RuntimeError::IncompatibleImport { .. }
+                            | RuntimeError::TypeMismatch { .. },
+                        ) => CoreOutcome::Unlinked,
+                        Err(error) => {
+                            CoreOutcome::Failed(format!("expected a link failure, got: {error}"))
+                        }
+                        Ok(_) => {
+                            CoreOutcome::Failed("expected a link failure, got a module".into())
+                        }
+                    },
+                };
+                ("assert_unlinkable", outcome)
+            }
+            WastDirective::AssertException { exec, .. } => {
+                let outcome = match self.execute(exec) {
+                    Ok(values) => CoreOutcome::Failed(format!(
+                        "expected an exception, got a return: {values:?}"
+                    )),
+                    Err(ExecFailure::Trap(Trap::UncaughtException)) => CoreOutcome::Thrown,
+                    Err(ExecFailure::Trap(trap)) => {
+                        CoreOutcome::Failed(format!("expected an exception, got a trap: {trap}"))
+                    }
+                    Err(ExecFailure::Other(reason)) => CoreOutcome::Failed(reason),
+                };
+                ("assert_exception", outcome)
             }
             WastDirective::AssertSuspension { .. } => (
                 "assert_suspension",
