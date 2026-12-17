@@ -12,7 +12,7 @@ TPT-Wasm is not yet on crates.io, so depend on it from git:
 tpt-wasm = { git = "https://github.com/tpt-solutions/tpt-wasm" }
 ```
 
-You need Rust 1.80 or newer.
+You need Rust 1.88 or newer.
 
 ## 2. Run the examples
 

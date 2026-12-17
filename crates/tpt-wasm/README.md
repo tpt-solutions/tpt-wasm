@@ -49,7 +49,7 @@ Until the first release is published to crates.io, depend on the crate by path o
 tpt-wasm = { git = "https://github.com/tpt-solutions/tpt-wasm" }
 ```
 
-The crate requires Rust 1.80 or newer.
+The crate requires Rust 1.88 or newer.
 
 ## Quick start
 
@@ -225,7 +225,7 @@ Several tests are reduced or skipped under Miri to keep runs practical.
 
 ## Minimum supported Rust version
 
-Rust 1.80, as declared by `rust-version` in the workspace manifest.
+Rust 1.88, as declared by `rust-version` in the workspace manifest.
 
 ## Changelog
 

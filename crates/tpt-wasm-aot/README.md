@@ -104,7 +104,7 @@ safety boundary of that code is the one described in `tpt-wasm-jit`.
 
 ## Minimum supported Rust version
 
-Rust 1.80.
+Rust 1.88.
 
 ## Changelog
 

@@ -150,7 +150,7 @@ on the native tier with `cargo test -p tpt-wasm-spec --features native`. A test 
 
 ## Minimum supported Rust version
 
-Rust 1.80.
+Rust 1.88.
 
 ## Changelog
 

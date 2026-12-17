@@ -64,7 +64,7 @@ No `unsafe` code. The crate is marked `#![forbid(unsafe_code)]`.
 
 ## Minimum supported Rust version
 
-Rust 1.80.
+Rust 1.88.
 
 ## Changelog
 

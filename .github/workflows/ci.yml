@@ -73,6 +73,20 @@ jobs:
       - name: Build twice and compare
         run: bash scripts/repro-check.sh
 
+  # The workspace must build on the minimum supported Rust version declared in Cargo.toml
+  # (`rust-version`). Clippy's MSRV lint cannot see every dependency, so the build itself is the check.
+  msrv:
+    name: Build on the minimum supported Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the declared MSRV
+        uses: dtolnay/rust-toolchain@1.88.0
+
+      - name: cargo check on the MSRV
+        run: cargo check --workspace --all-targets
+
   # The Micro interpreter is the reference semantics and has no platform code, so it should also build
   # as WebAssembly. A regression here usually means a dependency started using the OS.
   wasm32:

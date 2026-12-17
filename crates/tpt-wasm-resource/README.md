@@ -67,7 +67,7 @@ cargo test -p tpt-wasm-resource
 
 ## Minimum supported Rust version
 
-Rust 1.80.
+Rust 1.88.
 
 ## Changelog
 
