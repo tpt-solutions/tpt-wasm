@@ -544,7 +544,81 @@ fn constant_table(function: &tpt_wasm_ir::IrFunction) -> HashMap<ValueId, i64> {
             }
         }
     }
+    propagate_through_parameters(function, &mut table);
     table
+}
+
+/// Mark a block parameter constant when every edge into its block passes the same constant.
+///
+/// A value that reaches a block through a parameter is the same value on every path, so when all
+/// incoming edges agree it is a constant exactly as its source is. Without this, an address or a
+/// condition that the optimizer folded through a block parameter is a constant in the optimized
+/// module and unknown in the original, and the checker reports an effect that did not change.
+///
+/// Only agreement adds a constant. A parameter with an unknown or disagreeing incoming value, or
+/// with no incoming edge at all, stays unknown, so the check can only become less strict where the
+/// program's value really is fixed. Repeated until nothing changes, so a constant can pass through
+/// one parameter into the next.
+fn propagate_through_parameters(
+    function: &tpt_wasm_ir::IrFunction,
+    table: &mut HashMap<ValueId, i64>,
+) {
+    // For each block, the value lists of every edge that enters it, keyed by block id.
+    let mut incoming: HashMap<tpt_wasm_ir::BlockId, Vec<&Vec<ValueId>>> = HashMap::new();
+    for block in &function.blocks {
+        match &block.terminator {
+            tpt_wasm_ir::Terminator::Branch { target, values } => {
+                incoming.entry(*target).or_default().push(values);
+            }
+            tpt_wasm_ir::Terminator::CondBranch {
+                then_target,
+                then_values,
+                else_target,
+                else_values,
+                ..
+            } => {
+                incoming.entry(*then_target).or_default().push(then_values);
+                incoming.entry(*else_target).or_default().push(else_values);
+            }
+            _ => {}
+        }
+    }
+    loop {
+        let mut changed = false;
+        for block in &function.blocks {
+            let Some(edges) = incoming.get(&block.id) else {
+                continue;
+            };
+            for (position, parameter) in block.params.iter().enumerate() {
+                if table.contains_key(parameter) {
+                    continue;
+                }
+                let mut agreed = None;
+                let mut constant = true;
+                for edge in edges {
+                    let value = edge
+                        .get(position)
+                        .and_then(|source| table.get(source))
+                        .copied();
+                    match (value, agreed) {
+                        (Some(value), None) => agreed = Some(value),
+                        (Some(value), Some(previous)) if value == previous => {}
+                        _ => {
+                            constant = false;
+                            break;
+                        }
+                    }
+                }
+                if let (true, Some(value)) = (constant, agreed) {
+                    table.insert(*parameter, value);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 /// The observable effect trace of a whole module, concatenated per function.
@@ -655,16 +729,53 @@ impl ControlFlowShape {
     }
 }
 
+/// The blocks a run can reach from the entry, following only the edges a known constant takes.
+///
+/// A `CondBranch` whose condition is a known constant has one live arm, as in [`walk_block`]. A
+/// structural reachability would count the dead arm's exits, so an optimizer that folded that branch
+/// would look as though it had removed an exit kind it did not remove.
+fn live_blocks(
+    cfg: &Cfg,
+    function: &tpt_wasm_ir::IrFunction,
+    constants: &HashMap<ValueId, i64>,
+) -> Vec<bool> {
+    let mut live = vec![false; function.blocks.len()];
+    let mut pending = vec![cfg.entry];
+    while let Some(index) = pending.pop() {
+        if live[index] {
+            continue;
+        }
+        live[index] = true;
+        match &function.blocks[index].terminator {
+            tpt_wasm_ir::Terminator::CondBranch {
+                condition,
+                then_target,
+                else_target,
+                ..
+            } => match constants.get(condition) {
+                Some(&value) => {
+                    let taken = if value != 0 { then_target } else { else_target };
+                    pending.extend(cfg.index_of.get(taken).copied());
+                }
+                None => pending.extend(cfg.successors[index].iter().copied()),
+            },
+            _ => pending.extend(cfg.successors[index].iter().copied()),
+        }
+    }
+    live
+}
+
 /// Measure a function's control-flow shape.
 pub fn control_flow_shape(function: &tpt_wasm_ir::IrFunction) -> ControlFlowShape {
     let cfg = Cfg::new(function);
+    let live = live_blocks(&cfg, function, &constant_table(function));
     let mut blocks = 0;
     let mut edges = 0;
     let mut exits = 0;
     let mut merges = 0;
     let mut raw_kinds: Vec<ExitKind> = Vec::new();
     for (index, block) in function.blocks.iter().enumerate() {
-        if !cfg.is_reachable(index) {
+        if !live[index] {
             continue;
         }
         blocks += 1;
@@ -692,5 +803,133 @@ pub fn control_flow_shape(function: &tpt_wasm_ir::IrFunction) -> ControlFlowShap
         exits,
         merges,
         raw_kinds,
+    }
+}
+
+#[cfg(test)]
+mod parameter_constants {
+    use super::*;
+    use tpt_wasm_ir::{BasicBlock, BlockId, IrFunction};
+    use tpt_wasm_types::{FunctionType, ResultType};
+
+    fn block(
+        id: u32,
+        params: Vec<ValueId>,
+        instrs: Vec<IrInstr>,
+        terminator: Terminator,
+    ) -> BasicBlock {
+        BasicBlock {
+            id: BlockId(id),
+            params,
+            instrs,
+            terminator,
+        }
+    }
+
+    fn function(blocks: Vec<BasicBlock>) -> IrFunction {
+        IrFunction {
+            function_type: FunctionType {
+                params: ResultType(Vec::new()),
+                results: ResultType(Vec::new()),
+            },
+            params: Vec::new(),
+            locals: Vec::new(),
+            values: Vec::new(),
+            entry: BlockId(0),
+            blocks,
+        }
+    }
+
+    fn constant(result: u32, value: i32) -> IrInstr {
+        IrInstr::ConstI32 {
+            result: ValueId(result),
+            value,
+        }
+    }
+
+    /// Two arms that each pass their own value into a join block. The join's parameter is constant
+    /// only when both arms pass the same constant.
+    fn diamond(then_value: i32, else_value: i32) -> IrFunction {
+        function(vec![
+            block(
+                0,
+                Vec::new(),
+                vec![
+                    constant(1, 0),
+                    constant(2, then_value),
+                    constant(3, else_value),
+                ],
+                Terminator::CondBranch {
+                    condition: ValueId(1),
+                    then_target: BlockId(1),
+                    then_values: vec![ValueId(2)],
+                    else_target: BlockId(2),
+                    else_values: vec![ValueId(3)],
+                },
+            ),
+            block(
+                1,
+                vec![ValueId(10)],
+                Vec::new(),
+                Terminator::Branch {
+                    target: BlockId(3),
+                    values: vec![ValueId(10)],
+                },
+            ),
+            block(
+                2,
+                vec![ValueId(11)],
+                Vec::new(),
+                Terminator::Branch {
+                    target: BlockId(3),
+                    values: vec![ValueId(11)],
+                },
+            ),
+            block(
+                3,
+                vec![ValueId(12)],
+                Vec::new(),
+                Terminator::Return(Vec::new()),
+            ),
+        ])
+    }
+
+    #[test]
+    fn a_parameter_that_every_edge_fixes_to_one_constant_is_constant() {
+        let table = constant_table(&diamond(5, 5));
+        assert_eq!(table.get(&ValueId(12)), Some(&5));
+    }
+
+    #[test]
+    fn a_parameter_that_edges_disagree_on_stays_unknown() {
+        let table = constant_table(&diamond(5, 6));
+        assert_eq!(table.get(&ValueId(10)), Some(&5));
+        assert_eq!(table.get(&ValueId(11)), Some(&6));
+        assert_eq!(table.get(&ValueId(12)), None);
+    }
+
+    #[test]
+    fn an_exit_behind_a_constant_condition_is_not_counted() {
+        // The condition is the constant 0, so the `then` arm, which traps, is never taken.
+        let dead_arm = function(vec![
+            block(
+                0,
+                Vec::new(),
+                vec![constant(1, 0)],
+                Terminator::CondBranch {
+                    condition: ValueId(1),
+                    then_target: BlockId(1),
+                    then_values: Vec::new(),
+                    else_target: BlockId(2),
+                    else_values: Vec::new(),
+                },
+            ),
+            block(1, Vec::new(), Vec::new(), Terminator::Unreachable),
+            block(2, Vec::new(), Vec::new(), Terminator::Return(Vec::new())),
+        ]);
+        assert_eq!(
+            control_flow_shape(&dead_arm).raw_kinds,
+            vec![ExitKind::Return]
+        );
     }
 }
