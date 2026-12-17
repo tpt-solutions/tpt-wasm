@@ -4,9 +4,11 @@
 //! The multi-value proposal's control-flow files, run through the Core harness.
 //!
 //! A block may take parameters and leave several results, through a type index. The interpreter
-//! (`Micro`) runs every directive of these files, and each directive kind must occur the pinned
-//! number of times. The compiled engines do not lower multi-value blocks yet, so they must keep
-//! refusing these files rather than run them. The `assert_invalid` and `assert_malformed` directives
+//! (`Micro`) and the baseline both run every directive of these files, and each directive kind must
+//! occur the pinned number of times. The optimizing tier refuses some of them at instantiation: its
+//! contract check rejects the optimized `block`, `if` and `loop` functions, because the merge logic
+//! does not account for block parameters yet. A refusal is safe. The test below only allows refusals,
+//! never a directive that runs and disagrees. The `assert_invalid` and `assert_malformed` directives
 //! are text-format checks the harness skips, as it does for every suite, so the validator's
 //! multi-value rejections are not exercised here.
 
@@ -111,17 +113,52 @@ fn every_multi_value_file_passes_on_the_interpreter() {
 }
 
 #[test]
-fn the_compiled_engines_refuse_multi_value_blocks() {
-    // A file that opens a multi-value block is refused when lowered, so some directive fails on the
-    // baseline. Passing here would mean the compiled tier silently ran a block it does not lower.
+fn the_baseline_runs_every_multi_value_file() {
     for (name, source, _) in FILES {
         let cases = run_core_suite_with(source, EngineMode::Baseline)
             .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|case| match &case.outcome {
+                CoreOutcome::Failed(reason) => Some(format!("line {}: {reason}", case.line)),
+                _ => None,
+            })
+            .collect();
         assert!(
-            cases
-                .iter()
-                .any(|case| matches!(case.outcome, CoreOutcome::Failed(_))),
-            "{name}: the baseline must refuse the multi-value blocks it cannot lower"
+            failures.is_empty(),
+            "{name}: {} directive(s) failed on the baseline:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn the_optimizer_refuses_multi_value_files_rather_than_miscompiling_them() {
+    // Every failure on the optimizing tier must be its contract refusal. A directive that runs and
+    // returns a different value would be a miscompilation, and would not contain "refused".
+    // `block`, `if` and `loop` are named because they are refused at instantiation today, so this
+    // records the gap. When the optimizer accepts them, these files should join the suite list.
+    let mut refused = Vec::new();
+    for (name, source, _) in FILES {
+        let cases = run_core_suite_with(source, EngineMode::Optimizing)
+            .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
+        for case in &cases {
+            if let CoreOutcome::Failed(reason) = &case.outcome {
+                assert!(
+                    reason.contains("refused"),
+                    "{name} line {}: the optimizer ran a multi-value block and got a wrong result: {reason}",
+                    case.line
+                );
+                refused.push(*name);
+                break;
+            }
+        }
+    }
+    for expected in ["block.wast", "if.wast", "loop.wast"] {
+        assert!(
+            refused.contains(&expected),
+            "{expected} is no longer refused by the optimizer; move it into the suite list"
         );
     }
 }

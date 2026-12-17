@@ -2456,9 +2456,10 @@ fn verifier_rejects_forged_call_targets_and_result_arity() {
 }
 
 /// Decode a block type from a byte slice, for direct tests of the accepted set.
+/// The module defines no types, so only the single-value forms are reachable.
 fn read_block_type_bytes(bytes: &[u8]) -> Result<Vec<ValueType>, LoweringError> {
     let mut reader = crate::lower::BodyReader::new(bytes);
-    crate::lower::read_block_type(&mut reader)
+    crate::lower::read_block_type(&mut reader, &[]).map(|(_, results)| results)
 }
 
 #[test]
@@ -2623,10 +2624,30 @@ fn unsupported_module_state_and_instructions_are_rejected() {
         read_block_type_bytes(&[0x6f]),
         Ok(vec![ValueType::Ref(ReferenceType::ExternRef)])
     );
-    // A still-unassigned byte is rejected rather than guessed at.
+    // A still-unassigned byte is rejected rather than guessed at. As an `s33` the
+    // byte 0x71 reads as -15.
     assert_eq!(
         read_block_type_bytes(&[0x71]),
-        Err(LoweringError::UnsupportedBlockType(0x71))
+        Err(LoweringError::UnsupportedBlockType(-15))
+    );
+}
+
+#[test]
+fn a_block_type_index_names_its_parameters_and_results() {
+    let types = vec![function_type(
+        vec![ValueType::I32],
+        vec![ValueType::I64, ValueType::F32],
+    )];
+    let mut reader = crate::lower::BodyReader::new(&[0x00]);
+    assert_eq!(
+        crate::lower::read_block_type(&mut reader, &types),
+        Ok((vec![ValueType::I32], vec![ValueType::I64, ValueType::F32]))
+    );
+    // An index the module does not define is rejected.
+    let mut reader = crate::lower::BodyReader::new(&[0x01]);
+    assert_eq!(
+        crate::lower::read_block_type(&mut reader, &types),
+        Err(LoweringError::UnsupportedBlockType(1))
     );
 }
 

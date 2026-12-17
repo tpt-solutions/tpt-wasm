@@ -515,34 +515,73 @@ fn mark_unreachable(controls: &mut [ControlFrame]) {
     }
 }
 
-/// Read a block type, supporting only the empty and single-value forms that the
-/// MVP allows. Type indices need the multi-value representation and are
-/// rejected rather than approximated.
+/// Read a block type and return its parameters and results.
+///
+/// The block type is an `s33`. The empty form and the single-value forms are
+/// negative one-byte values, and a non-negative value is a type index, which
+/// names a function type. An index the module does not define is rejected, as is
+/// any other byte, rather than guessed at.
 pub(crate) fn read_block_type(
     reader: &mut BodyReader<'_>,
-) -> Result<Vec<ValueType>, LoweringError> {
-    let byte = reader.byte()?;
-    match byte {
-        0x40 => Ok(Vec::new()),
-        0x7f => Ok(vec![ValueType::I32]),
-        0x7e => Ok(vec![ValueType::I64]),
-        0x7d => Ok(vec![ValueType::F32]),
-        0x7c => Ok(vec![ValueType::F64]),
+    types: &[FunctionType],
+) -> Result<(Vec<ValueType>, Vec<ValueType>), LoweringError> {
+    let value = reader.i64()?;
+    let result = match value {
+        // The empty block type, `0x40`, has no parameters and no results.
+        -64 => return Ok((Vec::new(), Vec::new())),
+        -1 => ValueType::I32,
+        -2 => ValueType::I64,
+        -3 => ValueType::F32,
+        -4 => ValueType::F64,
         // A block may carry a reference result, which is what lets a `funcref`
         // travel through a block's label.
-        0x70 => Ok(vec![ValueType::Ref(ReferenceType::FuncRef)]),
-        0x6f => Ok(vec![ValueType::Ref(ReferenceType::ExternRef)]),
-        // A non-negative s33 is a type index; anything else is malformed.
-        other => Err(LoweringError::UnsupportedBlockType(i64::from(other))),
+        -16 => ValueType::Ref(ReferenceType::FuncRef),
+        -17 => ValueType::Ref(ReferenceType::ExternRef),
+        index if index >= 0 => {
+            let function_type = usize::try_from(index)
+                .ok()
+                .and_then(|index| types.get(index))
+                .ok_or(LoweringError::UnsupportedBlockType(index))?;
+            return Ok((
+                function_type.params.0.clone(),
+                function_type.results.0.clone(),
+            ));
+        }
+        other => return Err(LoweringError::UnsupportedBlockType(other)),
+    };
+    Ok((Vec::new(), vec![result]))
+}
+
+/// Start the block `block` with its parameters on the value stack, in order.
+///
+/// A block's parameters are its block parameters, so the body starts with them
+/// on top of whatever lies below the construct. They are looked up by id, which
+/// the block was given when the edge into it was built.
+fn push_block_params(
+    state: &mut LoweringState,
+    builder: &BodyBuilder,
+    block: BlockId,
+) -> Result<(), LoweringError> {
+    for parameter in builder.blocks[block.0 as usize].params.clone() {
+        let value_type = state
+            .values
+            .iter()
+            .find(|value| value.id == parameter)
+            .map(|value| value.value_type)
+            .ok_or(LoweringError::UnexpectedValues)?;
+        state.push(parameter, value_type);
     }
+    Ok(())
 }
 
 /// Push a label for `block`, `loop`, or `if` and start its body block.
 ///
-/// `reachable` is false when the construct itself sits in unreachable code. It is
-/// then tracked but not built: the condition an `if` would pop was never lowered,
-/// so there is nothing on the stack to take it from, and the value stack must be
-/// left exactly as it was for the enclosing construct to read later.
+/// The construct consumes its parameters from the value stack and hands them to
+/// its body on entry. `reachable` is false when the construct itself sits in
+/// unreachable code. It is then tracked but not built: the condition an `if`
+/// would pop was never lowered, so there is nothing on the stack to take it from,
+/// and the value stack must be left exactly as it was for the enclosing construct
+/// to read later.
 fn open_label(
     opcode: u8,
     reader: &mut BodyReader<'_>,
@@ -550,8 +589,9 @@ fn open_label(
     builder: &mut BodyBuilder,
     controls: &mut Vec<ControlFrame>,
     reachable: bool,
+    types: &[FunctionType],
 ) -> Result<(), LoweringError> {
-    let block_type = read_block_type(reader)?;
+    let (block_params, block_results) = read_block_type(reader, types)?;
     let kind = match opcode {
         0x02 => ControlKind::Block,
         0x03 => ControlKind::Loop,
@@ -579,24 +619,29 @@ fn open_label(
     // A `block` or `if` label carries the block's *results*, because a branch that
     // targets it is leaving and hands over what the block produces. A `loop` label
     // carries the block's *parameters*, because a branch that targets it re-enters
-    // the loop with them. An MVP block type has no parameters, so a loop's label
-    // type is always empty: `br` to a loop carries nothing, and the loop's results
-    // reach the enclosing code by falling off the end of its body into the merge.
-    let result_types = block_type;
+    // the loop with them. The loop's results reach the enclosing code by falling
+    // off the end of its body into the merge.
+    let result_types = block_results;
     let label_types = if kind == ControlKind::Loop {
-        Vec::new()
+        block_params.clone()
     } else {
         result_types.clone()
     };
-    let stack_height = state.stack.len();
 
-    // The condition is consumed first and becomes the two-way terminator that
-    // the current block ends with.
+    // The condition is consumed first, because it is on top of the parameters.
+    // The parameters come off next and are handed to the body on entry. The
+    // height recorded afterwards is the one the construct's results replace.
     let condition = if kind == ControlKind::If {
         Some(state.pop(ValueType::I32)?)
     } else {
         None
     };
+    let mut entry_values = Vec::with_capacity(block_params.len());
+    for expected in block_params.iter().rev() {
+        entry_values.push(state.pop(*expected)?);
+    }
+    entry_values.reverse();
+    let stack_height = state.stack.len();
 
     // A loop re-enters its own header, so the header is also where the body
     // starts. The others get a separate merge block. Both are allocated now so
@@ -613,40 +658,49 @@ fn open_label(
     // The merge block takes the label's results as block parameters, so falling
     // off the end of the body supplies them on that outgoing edge, and a `br` to a
     // `block` or `if` supplies the same values on its own edge.
-    //
-    // The header takes none. It is entered by the fall-through from the code
-    // before the construct, which carries nothing, and — for a loop — by the back
-    // edge of a `br` to the loop label, which also carries nothing, because a loop
-    // label's type is its parameters and an MVP block type has none. Giving the
-    // header the results instead would leave those two edges with the wrong arity
-    // and leave the merge with none, so the loop's results would be dropped and
-    // the code after the loop would read whatever the enclosing stack held.
     let mut merge_params = Vec::with_capacity(result_types.len());
     for value_type in &result_types {
         merge_params.push(state.allocate(*value_type)?);
     }
     builder.blocks[merge.0 as usize].params = merge_params;
 
+    // The header takes the block's parameters. Every edge into it carries them:
+    // the fall-through from the code before, the back edge of a `br` to a loop,
+    // and an `if`'s true edge. Each is a fresh value, as with the merge.
+    let mut header_params = Vec::with_capacity(block_params.len());
+    for value_type in &block_params {
+        header_params.push(state.allocate(*value_type)?);
+    }
+    builder.blocks[header.0 as usize].params = header_params;
+
+    // The `else` arm takes the same parameters on its own false edge.
+    if let Some(else_block) = else_block {
+        let mut else_params = Vec::with_capacity(block_params.len());
+        for value_type in &block_params {
+            else_params.push(state.allocate(*value_type)?);
+        }
+        builder.blocks[else_block.0 as usize].params = else_params;
+    }
+
     if let Some(condition) = condition {
-        // The false edge goes to the `else` block, which supplies no values
-        // because an `if` itself takes none.
+        // The false edge goes to the `else` block, carrying the same parameters.
         builder.terminate(Terminator::CondBranch {
             condition,
             then_target: header,
-            then_values: Vec::new(),
+            then_values: entry_values.clone(),
             else_target: else_block.expect("an if always allocates an else block"),
-            else_values: Vec::new(),
+            else_values: entry_values,
         });
-    }
-    // A `block` or `loop` falls into its body, so the current block needs an
-    // explicit fall-through edge rather than being left unterminated.
-    if condition.is_none() && !builder.is_terminated() {
+    } else if !builder.is_terminated() {
+        // A `block` or `loop` falls into its body, so the current block needs an
+        // explicit fall-through edge rather than being left unterminated.
         builder.terminate(Terminator::Branch {
             target: header,
-            values: Vec::new(),
+            values: entry_values,
         });
     }
     builder.start_block(header);
+    push_block_params(state, builder, header)?;
 
     controls.push(ControlFrame {
         kind,
@@ -949,6 +1003,7 @@ fn close_label(
         reopened.else_block = None;
         controls.push(reopened);
         builder.start_block(else_block);
+        push_block_params(state, builder, else_block)?;
         return Ok(());
     }
     // A reserved but unfilled `else` block jumps straight to the merge. The
@@ -957,11 +1012,14 @@ fn close_label(
     // no values.
     if let Some(else_block) = else_block {
         if !builder.is_terminated_at(else_block) {
+            // Without an `else` the false edge is the block's own parameters, which
+            // the validator requires to match its results.
+            let values = builder.blocks[else_block.0 as usize].params.clone();
             builder.terminate_at(
                 else_block,
                 Terminator::Branch {
                     target: merge,
-                    values: Vec::new(),
+                    values,
                 },
             );
         }
@@ -986,17 +1044,7 @@ fn close_label(
     builder.start_block(merge);
     // Restore the value stack to its height on entry to the label.
     state.stack.truncate(frame.stack_height);
-    let index = merge.0 as usize;
-    for parameter in builder.blocks[index].params.clone() {
-        let value_type = state
-            .values
-            .iter()
-            .find(|value| value.id == parameter)
-            .map(|value| value.value_type)
-            .ok_or(LoweringError::UnexpectedValues)?;
-        state.push(parameter, value_type);
-    }
-    Ok(())
+    push_block_params(state, builder, merge)
 }
 
 fn lower_function(
@@ -1169,7 +1217,15 @@ fn lower_body(
                 continue;
             }
             0x02..=0x04 => {
-                open_label(opcode, reader, state, builder, controls, reachable)?;
+                open_label(
+                    opcode,
+                    reader,
+                    state,
+                    builder,
+                    controls,
+                    reachable,
+                    &module.types,
+                )?;
                 continue;
             }
             _ if !reachable => {
