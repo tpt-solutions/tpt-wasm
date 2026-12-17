@@ -1440,6 +1440,7 @@ fn lower_body(
                     "exception-handling instructions",
                 ))
             }
+            0x12 | 0x13 => return Err(LoweringError::UnsupportedFeature("tail calls")),
             _ => return Err(LoweringError::UnsupportedInstruction(opcode)),
         }
     }

@@ -211,6 +211,7 @@ pub fn run_core_suite_with(source: &str, mode: EngineMode) -> Result<Vec<CoreCas
     // The exception-handling proposal is on for the Core suite: its tags and `try_table` are run by
     // the interpreter, and the compiled tiers refuse them per function.
     config.features.exception_handling = true;
+    config.features.tail_call = true;
     let mut engine = Engine::new(config).map_err(|error| error.to_string())?;
     // Installed before any directive runs, so a module's very first `spectest`
     // import links the way the reference interpreter's runner provides it.

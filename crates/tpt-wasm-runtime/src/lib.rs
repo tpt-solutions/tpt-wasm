@@ -727,6 +727,7 @@ impl Engine {
         // function. It is checked here with the rest, so enabling it alone is allowed.
         let mut other_features = config.features;
         other_features.exception_handling = false;
+        other_features.tail_call = false;
         if !config.features.mvp || other_features.non_mvp_enabled() {
             return Err(RuntimeError::UnsupportedFeature(
                 "requested WebAssembly feature",
@@ -1114,6 +1115,18 @@ fn module_uses_exceptions(module: &Module) -> bool {
                 })
             })
         })
+}
+
+/// Whether a module has a function that makes a tail call. Such a module is refused unless the
+/// tail-call feature is enabled.
+fn module_uses_tail_calls(module: &Module) -> bool {
+    module.functions.iter().any(|function| {
+        decode_body(&function.body).is_ok_and(|instrs| {
+            instrs
+                .iter()
+                .any(|instr| matches!(instr, Instr::ReturnCall(_) | Instr::ReturnCallIndirect(..)))
+        })
+    })
 }
 
 /// The external type of an exported function.
@@ -1527,6 +1540,9 @@ fn instantiate_module(
     let baseline_mode = config.engine_mode != EngineMode::Micro;
     if !config.features.exception_handling && module_uses_exceptions(&module) {
         return Err(RuntimeError::UnsupportedFeature("exception handling"));
+    }
+    if !config.features.tail_call && module_uses_tail_calls(&module) {
+        return Err(RuntimeError::UnsupportedFeature("tail calls"));
     }
 
     for import in &module.imports {

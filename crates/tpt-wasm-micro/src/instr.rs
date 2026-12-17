@@ -27,6 +27,10 @@ pub enum Instr {
     Return,
     Call(u32),
     CallIndirect(u32, u32),
+    /// `return_call`: call a function in place of the current one, which it replaces.
+    ReturnCall(u32),
+    /// `return_call_indirect`: `return_call` through a table, named by type index and table index.
+    ReturnCallIndirect(u32, u32),
     /// `throw`: raise an exception of the named tag, carrying the values the tag takes.
     Throw(u32),
     /// `throw_ref`: rethrow the exception an `exnref` on the stack names.
@@ -514,6 +518,8 @@ fn decode_instruction(reader: &mut BodyReader<'_>) -> Result<Instr, InstrDecodeE
         0x0f => Instr::Return,
         0x10 => Instr::Call(reader.u32()?),
         0x11 => Instr::CallIndirect(reader.u32()?, reader.u32()?),
+        0x12 => Instr::ReturnCall(reader.u32()?),
+        0x13 => Instr::ReturnCallIndirect(reader.u32()?, reader.u32()?),
         0x25 => Instr::TableGet(reader.u32()?),
         0x26 => Instr::TableSet(reader.u32()?),
         0xd0 => Instr::RefNull(decode_ref_type(reader.byte()?)?),

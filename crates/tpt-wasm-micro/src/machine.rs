@@ -217,9 +217,13 @@ fn execute_instruction(machine: &mut Machine, instruction: crate::instr::Instr) 
         crate::instr::Instr::Br(depth) => branch(machine, depth),
         crate::instr::Instr::BrIf(depth) => branch_if(machine, depth),
         crate::instr::Instr::BrTable(table) => branch_table(machine, table),
-        crate::instr::Instr::Call(index) => call_function(machine, index),
+        crate::instr::Instr::Call(index) => call_function(machine, index, false),
         crate::instr::Instr::CallIndirect(type_index, table_index) => {
-            call_indirect(machine, type_index, table_index)
+            call_indirect(machine, type_index, table_index, false)
+        }
+        crate::instr::Instr::ReturnCall(index) => call_function(machine, index, true),
+        crate::instr::Instr::ReturnCallIndirect(type_index, table_index) => {
+            call_indirect(machine, type_index, table_index, true)
         }
         crate::instr::Instr::Return => return_frame(machine),
         crate::instr::Instr::Throw(index) => throw(machine, index),
@@ -873,7 +877,7 @@ fn pop_arguments(machine: &mut Machine, types: &[ValueType]) -> Result<Vec<Value
     Ok(arguments)
 }
 
-fn call_function(machine: &mut Machine, index: u32) -> Step {
+fn call_function(machine: &mut Machine, index: u32, tail: bool) -> Step {
     let instance_idx = match machine.frames.last() {
         Some(frame) => frame.instance_idx,
         None => return Step::Trap(Trap::HostFailure("no active frame".into())),
@@ -885,10 +889,10 @@ fn call_function(machine: &mut Machine, index: u32) -> Step {
         },
         Err(_) => return Step::Trap(Trap::HostFailure("unknown instance".into())),
     };
-    call_address(machine, address)
+    call_address(machine, address, tail)
 }
 
-fn call_indirect(machine: &mut Machine, type_index: u32, table_index: u32) -> Step {
+fn call_indirect(machine: &mut Machine, type_index: u32, table_index: u32, tail: bool) -> Step {
     let instance_idx = match machine.frames.last() {
         Some(frame) => frame.instance_idx,
         None => return Step::Trap(Trap::HostFailure("no active frame".into())),
@@ -931,7 +935,7 @@ fn call_indirect(machine: &mut Machine, type_index: u32, table_index: u32) -> St
     if actual != expected {
         return Step::Trap(Trap::IndirectCallTypeMismatch);
     }
-    call_address(machine, address)
+    call_address(machine, address, tail)
 }
 
 /// The store address of the table `table_index` names in the running instance.
@@ -1004,7 +1008,9 @@ fn table_set(machine: &mut Machine, table_index: u32) -> Step {
     }
 }
 
-fn call_address(machine: &mut Machine, address: u32) -> Step {
+/// Call the function at `address`. A tail call first removes the current frame, so the callee takes
+/// its place on the call stack rather than growing it.
+fn call_address(machine: &mut Machine, address: u32, tail: bool) -> Step {
     let function = match machine.store.function(address) {
         Ok(function) => function,
         Err(_) => return Step::Trap(Trap::HostFailure("unknown function address".into())),
@@ -1032,6 +1038,11 @@ fn call_address(machine: &mut Machine, address: u32) -> Step {
                     .map(default_value),
             );
             let frame = Frame::new(instance_idx, func_idx, locals, instrs, result_count);
+            if tail {
+                if let Err(step) = drop_current_frame(machine) {
+                    return step;
+                }
+            }
             match machine.push_frame(frame) {
                 Ok(()) => Step::Continue,
                 Err(trap) => Step::Trap(trap),
@@ -1048,6 +1059,16 @@ fn call_address(machine: &mut Machine, address: u32) -> Step {
                 Err(step) => return step,
             };
             machine.pending_host_results = Some(result_count);
+            if tail {
+                // The host results must leave the current function as its return. Dropping the
+                // control frames inside it and moving to its final `end` makes that `end` the return,
+                // which then takes the results the host pushes.
+                if let Some(frame) = machine.frames.last_mut() {
+                    let base = frame.control_base;
+                    frame.pc = frame.instrs.len().saturating_sub(1);
+                    machine.control_stack.truncate(base + 1);
+                }
+            }
             Step::HostCall(HostCall {
                 func_name: name,
                 args: arguments,
@@ -2418,6 +2439,22 @@ fn rem_i64_u(machine: &mut Machine) -> Step {
         return Step::Trap(Trap::IntegerDivisionByZero);
     }
     push_value(machine, Value::I64(((left as u64) % (right as u64)) as i64))
+}
+
+/// Remove the current frame and its control and operand values, as a return does, but without the
+/// results: the arguments of a tail call have already been taken off the stack.
+fn drop_current_frame(machine: &mut Machine) -> Result<(), Step> {
+    let Some(base) = machine.frames.last().map(|frame| frame.control_base) else {
+        return Err(Step::Trap(Trap::HostFailure("no active frame".into())));
+    };
+    let stack_height = machine
+        .control_stack
+        .get(base)
+        .map_or(0, |control| control.stack_height);
+    machine.control_stack.truncate(base);
+    machine.operand_stack.truncate(stack_height);
+    machine.frames.pop();
+    Ok(())
 }
 
 fn return_frame(machine: &mut Machine) -> Step {

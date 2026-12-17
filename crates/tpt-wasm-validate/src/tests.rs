@@ -535,3 +535,39 @@ fn a_block_type_index_past_the_type_section_is_rejected() {
     let body = vec![0x02, 0x05, 0x0b, 0x0b];
     assert!(validate(module_with_block_types(body)).is_err());
 }
+
+/// Function 0 is `() -> ()` with an empty body. Function 1 is `() -> i32` with the given body, and
+/// its tail call names function `callee`.
+fn tail_call_module(callee: u8) -> Module {
+    Module {
+        types: vec![
+            function_type(Vec::new(), Vec::new()),
+            function_type(Vec::new(), vec![ValueType::I32]),
+        ],
+        functions: vec![
+            Function {
+                type_index: 0,
+                locals: vec![],
+                body: vec![0x0b],
+            },
+            Function {
+                type_index: 1,
+                locals: vec![],
+                body: vec![0x12, callee, 0x0b],
+            },
+        ],
+        ..Module::default()
+    }
+}
+
+#[test]
+fn a_tail_call_with_the_same_results_is_accepted() {
+    // Function 1 tail-calls itself, which returns i32 as function 1 does.
+    assert!(validate(tail_call_module(1)).is_ok());
+}
+
+#[test]
+fn a_tail_call_whose_results_differ_from_the_function_is_rejected() {
+    // Function 0 returns nothing, but function 1 must return an i32.
+    assert!(validate(tail_call_module(0)).is_err());
+}

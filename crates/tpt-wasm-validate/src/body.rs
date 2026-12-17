@@ -912,10 +912,33 @@ fn call_instruction(
     opcode: u8,
     reader: &mut Reader<'_>,
     stack: &mut Vec<Option<ValueType>>,
-    controls: &[ControlFrame],
+    controls: &mut [ControlFrame],
     module: &ModuleContext,
 ) -> Result<(), ValidationError> {
     match opcode {
+        0x12 => {
+            let index = reader.u32()?;
+            let signature = function_type(index, module)?.clone();
+            pop_values(stack, controls, &signature.params.0)?;
+            check_tail_results(&signature.results.0, controls)?;
+            set_unreachable(stack, controls);
+        }
+        0x13 => {
+            let type_index = reader.u32()?;
+            let table_index = reader.u32()?;
+            if table_index as usize >= module.table_types.len() {
+                return Err(ValidationError::UnknownTable(table_index));
+            }
+            let signature = module
+                .types
+                .get(type_index as usize)
+                .ok_or(ValidationError::UnknownType(type_index))?
+                .clone();
+            pop_value(stack, controls, Some(ValueType::I32))?;
+            pop_values(stack, controls, &signature.params.0)?;
+            check_tail_results(&signature.results.0, controls)?;
+            set_unreachable(stack, controls);
+        }
         0x10 => {
             let index = reader.u32()?;
             let signature = function_type(index, module)?;
@@ -941,6 +964,23 @@ fn call_instruction(
             }
         }
         _ => return Err(ValidationError::InvalidInstruction(opcode)),
+    }
+    Ok(())
+}
+
+/// A tail call's callee returns to the caller of the current function, so its results must be the
+/// current function's results exactly.
+fn check_tail_results(
+    results: &[ValueType],
+    controls: &[ControlFrame],
+) -> Result<(), ValidationError> {
+    let function = controls.first().ok_or(ValidationError::InvalidBody(
+        "missing function frame".into(),
+    ))?;
+    if function.end_types.as_slice() != results {
+        return Err(ValidationError::InvalidBody(
+            "a tail call's results differ from the function's results".into(),
+        ));
     }
     Ok(())
 }
@@ -1124,7 +1164,7 @@ pub(crate) fn validate_instruction(
         }
         0x00..=0x0f => control_instruction(opcode, reader, stack, controls, module),
         0x1f => exception_instruction(opcode, reader, stack, controls, module),
-        0x10 | 0x11 => call_instruction(opcode, reader, stack, controls, module),
+        0x10..=0x13 => call_instruction(opcode, reader, stack, controls, module),
         0x1a | 0x1b | 0x20..=0x24 => {
             variable_instruction(opcode, reader, stack, controls, locals, module)
         }
