@@ -7,23 +7,33 @@
 //! third-party argument-parsing crate: the surface is small, and every dependency
 //! is one more thing the license and advisory audit has to cover.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
-use tpt_wasm::{Config, Engine, EngineMode, Value};
+use sha2::{Digest, Sha256};
+use tpt_wasm::trace::Trace;
+use tpt_wasm::{
+    CapabilityDescriptor, CapabilityGrant, CapabilityHostFunction, CapabilityId, Config, Engine,
+    EngineMode, ExecutionMode, Host, Operation, Permission, Permissions, Value, ValueType,
+};
 use tpt_wasm_format::{ExportDesc, ImportDesc, Module};
 
 const USAGE: &str = "\
 Usage:
   tpt-wasm validate <module>
-  tpt-wasm inspect  <module>
+  tpt-wasm inspect  [--capabilities] <module>
   tpt-wasm run  [--mode <mode>] <module> <export> [args...]
   tpt-wasm diff <module> <export> [args...]
+  tpt-wasm replay <trace> <module>
   tpt-wasm --version
 
 A module is a binary .wasm file, or a text .wat file that is compiled first.
 Modes:     micro (default), baseline, optimizing, jit
 Arguments: i32:<n>  i64:<n>  f32:<x>  f64:<x>
+Replay:    re-runs the export a trace recorded, feeding the recorded host effects back
+           instead of calling any capability, and checks the result and the effects match
 
 Exit status: 0 success, 1 failure or divergence, 2 usage error";
 
@@ -74,6 +84,7 @@ fn run_cli(args: &[String]) -> CliResult {
         Some("inspect") => inspect_command(&args[1..]),
         Some("run") => run_command(&args[1..]),
         Some("diff") => diff_command(&args[1..]),
+        Some("replay") => replay_command(&args[1..]),
         Some(other) => Err(CliError::Usage(format!("unknown command `{other}`"))),
     }
 }
@@ -90,11 +101,22 @@ fn validate_command(args: &[String]) -> CliResult {
 }
 
 fn inspect_command(args: &[String]) -> CliResult {
-    let [path] = args else {
-        return Err(usage("inspect takes exactly one module path"));
+    let (capabilities, rest) = match args {
+        [flag, rest @ ..] if flag == "--capabilities" => (true, rest),
+        _ => (false, args),
+    };
+    let [path] = rest else {
+        return Err(usage(
+            "inspect takes one module path, and optionally --capabilities",
+        ));
     };
     let bytes = read_module(path)?;
     let module = decode(path, &bytes)?;
+
+    if capabilities {
+        print_required_grants(path, &module);
+        return Ok(ExitCode::SUCCESS);
+    }
 
     println!("{path}");
     println!(
@@ -123,6 +145,243 @@ fn inspect_command(args: &[String]) -> CliResult {
     }
     println!("(decoded only; run `tpt-wasm validate` to check it)");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Prints the grants a module needs, as TOML that can seed a policy file.
+///
+/// A module reaches the outside world only through its imports, and the spec makes each
+/// `(module, name)` pair unique, so the imports are exactly the minimal set of grants: a
+/// module that imports nothing needs none. The embedder decides which capability backs each
+/// import; this output names what must be backed.
+fn print_required_grants(path: &str, module: &Module) {
+    println!("# Grants needed by {path}. Each import must be backed by a granted capability.");
+    println!("# A module with no imports needs no grants.");
+    if module.imports.is_empty() {
+        println!("# (no imports)");
+    }
+    for import in &module.imports {
+        let (kind, signature) = match &import.desc {
+            ImportDesc::Function(type_index) => (
+                "func".to_owned(),
+                module.types.get(*type_index as usize).map_or_else(
+                    || "unknown type".to_owned(),
+                    |function| signature(&function.params.0, &function.results.0),
+                ),
+            ),
+            other => (import_kind(other), String::new()),
+        };
+        println!();
+        println!("[[import]]");
+        println!("module = {:?}", import.module);
+        println!("name = {:?}", import.name);
+        println!("kind = {kind:?}");
+        if !signature.is_empty() {
+            println!("signature = {signature:?}");
+        }
+    }
+}
+
+/// A function signature as `(i32, i64) -> (f64)`.
+fn signature(params: &[ValueType], results: &[ValueType]) -> String {
+    let names = |types: &[ValueType]| {
+        types
+            .iter()
+            .map(|t| format!("{t:?}").to_lowercase())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!("({}) -> ({})", names(params), names(results))
+}
+
+/// Replays a recorded run against its module. The module's imports are backed by the replay host,
+/// which hands back the recorded results in order and calls no live capability. The replay passes
+/// only if the result matches the one recorded and every recorded effect was used.
+fn replay_command(args: &[String]) -> CliResult {
+    let [trace_path, module_path] = args else {
+        return Err(usage("replay takes a trace file and a module path"));
+    };
+    let text =
+        fs::read_to_string(trace_path).map_err(|error| failed(format!("{trace_path}: {error}")))?;
+    let trace = Trace::parse(&text).map_err(|error| failed(format!("{trace_path}: {error}")))?;
+    let bytes = read_module(module_path)?;
+    let module = decode(module_path, &bytes)?;
+
+    if let Some(expected) = &trace.module_sha256 {
+        let actual = sha256_hex(&bytes);
+        if &actual != expected {
+            return Err(failed(format!(
+                "{trace_path} was recorded from a different module: it records sha256 {expected}, {module_path} is {actual}"
+            )));
+        }
+    }
+
+    let result = replay(&trace, &bytes, &module).map_err(failed)?;
+    let shown: Vec<String> = result.iter().map(format_value).collect();
+    println!(
+        "replayed {}: [{}]; {} effects matched the trace",
+        trace.export,
+        shown.join(", "),
+        trace.effects.len()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The implementation registered for a replayed capability. A replay answers from the trace, so
+/// this is never asked to do anything; it refuses if it ever is.
+struct ReplayStub {
+    id: CapabilityId,
+}
+
+impl tpt_wasm::Capability for ReplayStub {
+    fn id(&self) -> &CapabilityId {
+        &self.id
+    }
+
+    fn invoke(
+        &mut self,
+        operation: &Operation,
+        _args: &[Value],
+    ) -> Result<Vec<Value>, tpt_wasm_capability::HostError> {
+        Err(tpt_wasm_capability::HostError(format!(
+            "replay refused a live call to {}.{}",
+            self.id.as_str(),
+            operation.as_str()
+        )))
+    }
+}
+
+/// Runs the trace's export against the module, with every import backed by the replay host.
+/// Returns the result, or the first reason the replay does not match the trace.
+fn replay(trace: &Trace, bytes: &[u8], module: &Module) -> Result<Vec<Value>, String> {
+    let host = Arc::new(Mutex::new(Host::new(ExecutionMode::RecordReplay)));
+
+    // For each recorded capability: register it with the operations the trace used, and grant
+    // exactly the permissions those operations need. Its implementation is a stub, because a
+    // replay never calls one; a call that is not in the trace is refused by the replay itself.
+    let mut capabilities: BTreeMap<&str, (Permissions, Vec<Operation>)> = BTreeMap::new();
+    for effect in &trace.effects {
+        let (permissions, operations) = capabilities
+            .entry(effect.capability.as_str())
+            .or_insert_with(|| {
+                (
+                    Permissions {
+                        read: false,
+                        write: false,
+                        execute: false,
+                    },
+                    Vec::new(),
+                )
+            });
+        match effect.operation.permission() {
+            Permission::Read => permissions.read = true,
+            Permission::Write => permissions.write = true,
+            Permission::Execute => permissions.execute = true,
+        }
+        if !operations.contains(&effect.operation) {
+            operations.push(effect.operation.clone());
+        }
+    }
+    {
+        let mut host = host
+            .lock()
+            .map_err(|_| "the replay host is poisoned".to_owned())?;
+        for (capability, (permissions, operations)) in capabilities {
+            let id = CapabilityId::new(capability);
+            host.register(
+                Box::new(ReplayStub { id: id.clone() }),
+                CapabilityDescriptor {
+                    id: id.clone(),
+                    operations,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+            host.grant(CapabilityGrant {
+                capability: id,
+                permissions,
+            })
+            .map_err(|error| error.to_string())?;
+        }
+        host.install_replay(trace.effects.clone());
+    }
+
+    let mut engine = Engine::new(Config::default()).map_err(|error| error.to_string())?;
+    for import in &module.imports {
+        let ImportDesc::Function(type_index) = &import.desc else {
+            return Err(format!(
+                "the module imports {}.{} as a {}, which replay cannot provide",
+                import.module,
+                import.name,
+                import_kind(&import.desc)
+            ));
+        };
+        let function_type = module
+            .types
+            .get(*type_index as usize)
+            .cloned()
+            .ok_or_else(|| format!("import {}.{} has no type", import.module, import.name))?;
+        // The operation must equal the recorded one, permission included, or the replay refuses
+        // it. Take it from the trace when the trace has it.
+        let operation = trace
+            .effects
+            .iter()
+            .find(|effect| {
+                effect.capability.as_str() == import.module
+                    && effect.operation.as_str() == import.name
+            })
+            .map(|effect| effect.operation.clone())
+            .unwrap_or_else(|| Operation::execute(import.name.clone()));
+        engine.linker_mut().define_function(
+            &import.module,
+            &import.name,
+            CapabilityHostFunction::new(
+                Arc::clone(&host),
+                CapabilityId::new(import.module.clone()),
+                operation,
+                function_type,
+            ),
+        );
+    }
+
+    let mut instance = engine
+        .instantiate_bytes(bytes)
+        .map_err(|error| error.to_string())?;
+    let result = instance
+        .call(&trace.export, trace.args.clone())
+        .map_err(|error| format!("replay failed: {error}"))?;
+
+    if let Some(expected) = &trace.result {
+        if &result != expected {
+            let shown = |values: &[Value]| {
+                values
+                    .iter()
+                    .map(format_value)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return Err(format!(
+                "the replay returned [{}], but the trace recorded [{}]",
+                shown(&result),
+                shown(expected)
+            ));
+        }
+    }
+    let remaining = host
+        .lock()
+        .map_err(|_| "the replay host is poisoned".to_owned())?
+        .replay_remaining();
+    if remaining > 0 {
+        return Err(format!(
+            "the replay made fewer host calls than the trace recorded: {remaining} recorded effects were not used"
+        ));
+    }
+    Ok(result)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn run_command(args: &[String]) -> CliResult {

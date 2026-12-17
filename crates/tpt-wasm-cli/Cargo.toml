@@ -18,6 +18,9 @@ path = "src/main.rs"
 
 [dependencies]
 tpt-wasm.workspace = true
+tpt-wasm-capability.workspace = true
 tpt-wasm-format.workspace = true
 # Text-format (.wat) input for the command line only. The library stays binary-only.
 wat = "1"
+# Checks that a replayed trace was recorded from the module it is replayed against.
+sha2 = "0.11"

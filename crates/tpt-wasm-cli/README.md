@@ -8,9 +8,10 @@ binary named `tpt-wasm`, a thin layer over the [`tpt-wasm`](../tpt-wasm) embeddi
 | Command | Purpose |
 |---|---|
 | `tpt-wasm validate <module.wasm>` | Decode and validate a module. Reports the first error. |
-| `tpt-wasm inspect <module.wasm>` | Print a module's counts, imports and exports. Decodes only. |
+| `tpt-wasm inspect [--capabilities] <module.wasm>` | Print a module's counts, imports and exports. Decodes only. With `--capabilities`, print the grants the module needs, as TOML: one `[[import]]` per import. |
 | `tpt-wasm run [--mode <mode>] <module.wasm> <export> [args...]` | Instantiate a module and call an export. Prints the results, one per line. |
 | `tpt-wasm diff <module.wasm> <export> [args...]` | Run the call on every engine mode and report any that disagree with Micro. |
+| `tpt-wasm replay <trace> <module.wasm>` | Re-run a recorded call, feeding the recorded host effects back instead of calling any capability. Checks the result and that every recorded effect was used. |
 | `tpt-wasm --version` | Print the version. |
 
 Engine modes are `micro` (the default and reference), `baseline`, `optimizing` and `jit`.
@@ -49,6 +50,33 @@ all 4 modes agree
 result, including a different error. That is the check the project's central invariant asks for:
 every mode must agree with the Micro interpreter.
 
+`inspect --capabilities` lists what a module needs from its host. A module reaches the outside
+world only through its imports, so each import is a grant the host must back:
+
+```
+$ tpt-wasm inspect --capabilities guest.wasm
+# Grants needed by guest.wasm. Each import must be backed by a granted capability.
+# A module with no imports needs no grants.
+
+[[import]]
+module = "env"
+name = "call"
+kind = "func"
+signature = "() -> (i32)"
+```
+
+`replay` takes a trace in the text format described in `tpt_wasm::trace`. A trace is written
+from a host's recorded effects (`Host::effects`), together with the export, its arguments and
+its result. The replay uses the module's imports, takes each call's result from the trace in
+order, and refuses a call the trace does not record. It exits with status 1 if the result
+differs, if the trace records a module with a different SHA-256, or if effects are left over.
+The module is needed as well as the trace, because a trace does not embed code.
+
+```
+$ tpt-wasm replay run.trace guest.wasm
+replayed run: [i32:42]; 1 effects matched the trace
+```
+
 ## Exit status
 
 | Status | Meaning |
@@ -63,6 +91,8 @@ every mode must agree with the Micro interpreter.
   accepted.
 - `run` uses the default configuration. It gives no capabilities to the module, so a module that
   imports host functions is refused at instantiation.
+- `replay` runs on the Micro interpreter only, and it does not record: a trace is produced by an
+  embedding application, not by this command.
 - Text-format `.wat` input is compiled with the `wat` crate. The library takes binary modules only.
 
 ## Building
