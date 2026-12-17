@@ -157,11 +157,13 @@ jobs:
             linker_package: gcc-aarch64-linux-gnu
             linker: aarch64-linux-gnu-gcc
             runner: qemu-aarch64 -L /usr/aarch64-linux-gnu
+            sysroot: /usr/aarch64-linux-gnu
           - target: riscv64gc-unknown-linux-gnu
             env_prefix: CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU
             linker_package: gcc-riscv64-linux-gnu
             linker: riscv64-linux-gnu-gcc
             runner: qemu-riscv64 -L /usr/riscv64-linux-gnu
+            sysroot: /usr/riscv64-linux-gnu
     steps:
       - uses: actions/checkout@v7
 
@@ -179,6 +181,9 @@ jobs:
         run: |
           echo "${{ matrix.env_prefix }}_LINKER=${{ matrix.linker }}" >> "$GITHUB_ENV"
           echo "${{ matrix.env_prefix }}_RUNNER=${{ matrix.runner }}" >> "$GITHUB_ENV"
+          # The CLI tests spawn the built binary directly, not through the cargo runner
+          # above, so the emulator must find the target's loader from the environment.
+          echo "QEMU_LD_PREFIX=${{ matrix.sysroot }}" >> "$GITHUB_ENV"
 
       - name: cargo test --target ${{ matrix.target }}
         run: cargo test --workspace --target ${{ matrix.target }}
