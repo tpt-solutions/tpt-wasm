@@ -135,6 +135,10 @@ fn a_module_with_indirect_calls_runs_from_its_bytes_as_it_does_in_memory() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+)]
 fn every_truncation_of_a_module_artifact_is_refused() {
     let bytes = compile_module_artifact(&lowered(dispatch_module()), 1000, true)
         .expect("compiles")
@@ -148,6 +152,10 @@ fn every_truncation_of_a_module_artifact_is_refused() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+)]
 fn a_sealed_module_artifact_opens_and_runs_as_the_unsealed_one_does() {
     // The seal is transparent: `open` returns the artifact exactly as sealed, so the same
     // parser accepts it and the loaded code gives the same answers.
@@ -163,6 +171,10 @@ fn a_sealed_module_artifact_opens_and_runs_as_the_unsealed_one_does() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+)]
 fn a_flipped_byte_in_a_sealed_module_artifact_is_refused_before_it_is_parsed() {
     let key = b"0123456789abcdef0123456789abcdef";
     let bytes = compile_module_artifact(&lowered(dispatch_module()), 1000, true)
@@ -180,6 +192,10 @@ fn a_flipped_byte_in_a_sealed_module_artifact_is_refused_before_it_is_parsed() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+)]
 fn a_flipped_byte_in_a_module_artifact_is_refused() {
     let bytes = compile_module_artifact(&lowered(dispatch_module()), 1000, true)
         .expect("compiles")
@@ -195,6 +211,10 @@ fn a_flipped_byte_in_a_module_artifact_is_refused() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+)]
 fn a_module_artifact_for_another_target_is_refused_at_load() {
     let mut artifact =
         compile_module_artifact(&lowered(dispatch_module()), 1000, true).expect("compiles");
@@ -206,6 +226,10 @@ fn a_module_artifact_for_another_target_is_refused_at_load() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+)]
 fn a_table_naming_a_function_that_is_not_compiled_is_refused_for_indirect_calls() {
     let mut artifact =
         compile_module_artifact(&lowered(dispatch_module()), 1000, true).expect("compiles");

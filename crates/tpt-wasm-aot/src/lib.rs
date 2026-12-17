@@ -680,6 +680,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+    )]
     fn an_artifact_for_another_target_does_not_load() {
         let artifact = sample("x86_64-elsewhere", vec![0xC3]);
         assert!(matches!(
@@ -765,6 +769,10 @@ mod execution {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "compiles native code, which maps executable memory that Miri cannot execute"
+    )]
     fn the_same_function_gives_the_same_bytes_every_time() {
         let function = sample_function();
         assert_eq!(
