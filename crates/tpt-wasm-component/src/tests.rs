@@ -3278,8 +3278,15 @@ fn corrupted_string_images_do_not_panic() {
         .position(|window| window == [40, 0, 0, 0, 2, 0, 0, 0])
         .expect("the first header is in the fixture");
     let image = header - 16;
-    for position in image..image + 96 {
-        for mask in [0x01u8, 0x80, 0xff] {
+    // Under Miri every eighth byte and one mask, which keeps the sweep over the image while
+    // running it in a fraction of the time. The native run covers every byte and every mask.
+    let (step, masks): (usize, &[u8]) = if cfg!(miri) {
+        (8, &[0xff])
+    } else {
+        (1, &[0x01, 0x80, 0xff])
+    };
+    for position in (image..image + 96).step_by(step) {
+        for &mask in masks {
             let mut bytes = fixture.clone();
             bytes[position] ^= mask;
             let Ok(component) = Component::decode(&bytes) else {

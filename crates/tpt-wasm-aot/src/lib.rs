@@ -737,6 +737,10 @@ mod execution {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "maps and runs executable memory, which Miri cannot execute"
+    )]
     fn a_loaded_artifact_computes_what_the_compiler_computes() {
         let function = sample_function();
         let direct = compile(&function).expect("compiles");

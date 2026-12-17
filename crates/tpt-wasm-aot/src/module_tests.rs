@@ -103,6 +103,10 @@ fn dispatch_calls() -> Vec<[i64; 3]> {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "maps and runs executable memory, which Miri cannot execute"
+)]
 fn a_module_with_indirect_calls_runs_from_its_bytes_as_it_does_in_memory() {
     let ir = lowered(dispatch_module());
     let artifact = compile_module_artifact(&ir, 1000, true).expect("compiles");
@@ -214,6 +218,10 @@ fn a_table_naming_a_function_that_is_not_compiled_is_refused_for_indirect_calls(
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "maps and runs executable memory, which Miri cannot execute"
+)]
 fn a_float_function_keeps_its_types_through_the_artifact() {
     // (f64) -> f64: f64.neg.
     let module = Module {
@@ -246,6 +254,10 @@ fn a_float_function_keeps_its_types_through_the_artifact() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "maps and runs executable memory, which Miri cannot execute"
+)]
 fn a_module_with_several_results_keeps_them_through_the_artifact() {
     // f0(a, b) = (a + b, a - b). f1(a) calls f0 with (a, 1) and returns both of its results.
     let i32s = ValueType::I32;
@@ -342,6 +354,10 @@ fn global_module() -> Module {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "maps and runs executable memory, which Miri cannot execute"
+)]
 fn a_global_keeps_its_value_across_calls_from_the_artifact_as_in_memory() {
     let ir = lowered(global_module());
     let artifact = compile_module_artifact(&ir, 1000, false).expect("compiles");
@@ -399,6 +415,10 @@ fn grow_module() -> Module {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "maps and runs executable memory, which Miri cannot execute"
+)]
 fn a_module_that_grows_its_memory_keeps_the_flag_and_grows_as_in_memory() {
     let ir = lowered(grow_module());
     let artifact = compile_module_artifact(&ir, 1000, false).expect("compiles");
@@ -494,6 +514,10 @@ fn import_module() -> Module {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "maps and runs executable memory, which Miri cannot execute"
+)]
 fn a_module_with_an_import_keeps_its_host_calls_through_the_artifact() {
     let ir = lowered(import_module());
     let artifact = compile_module_artifact(&ir, 1000, false).expect("compiles");
