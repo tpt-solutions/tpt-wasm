@@ -1286,7 +1286,7 @@ fn compile_module_with(
                     .iter()
                     .flatten()
                     .all(|index| *index >= imports)
-            }) && table.init.flatten().is_none_or(|index| index >= imports)
+            }) && table.init.flatten().map_or(true, |index| index >= imports)
         })
         .filter(|table| table.init_expr.is_none())
         .filter(|table| {

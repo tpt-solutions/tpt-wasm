@@ -36,7 +36,7 @@ fn nested_blocks(depth: usize) -> Vec<u8> {
         body.extend_from_slice(&[0x02, 0x7f]); // block (result i32)
     }
     body.extend_from_slice(&[0x41, 0x00]); // i32.const 0
-    body.extend(std::iter::repeat_n(0x0b, depth)); // end of each block
+    body.extend(std::iter::repeat(0x0b).take(depth)); // end of each block
     body.push(0x0b); // end of the function
 
     let mut code = leb(1);
