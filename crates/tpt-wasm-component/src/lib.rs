@@ -780,6 +780,7 @@ impl Component {
                     &mut component.core_functions,
                     &mut component.core_memories,
                     &mut component.functions,
+                    &mut component.types,
                     &component.instances,
                 )?,
                 SECTION_CORE_INSTANCE => decode_instances(
@@ -2043,6 +2044,7 @@ fn decode_aliases(
     functions: &mut Vec<CoreFunction>,
     memories: &mut Vec<CoreMemory>,
     component_functions: &mut Vec<ComponentFunction>,
+    component_types: &mut Vec<ComponentTypeDef>,
     component_instances: &[InstanceDef],
 ) -> Result<(), ComponentError> {
     let count = reader.u32()?;
@@ -2050,7 +2052,14 @@ fn decode_aliases(
         let at = reader.position();
         let first = reader.byte()?;
         if first != SORT_CORE_WRAPPER {
-            decode_component_alias(reader, first, at, component_functions, component_instances)?;
+            decode_component_alias(
+                reader,
+                first,
+                at,
+                component_functions,
+                component_types,
+                component_instances,
+            )?;
             continue;
         }
         let sort = reader.byte()?;
@@ -2096,6 +2105,7 @@ fn decode_component_alias(
     sort: u8,
     at: usize,
     functions: &mut Vec<ComponentFunction>,
+    types: &mut Vec<ComponentTypeDef>,
     instances: &[InstanceDef],
 ) -> Result<(), ComponentError> {
     if reader.byte()? != 0x00 {
@@ -2133,14 +2143,56 @@ fn decode_component_alias(
             });
             Ok(())
         }
-        (COMPONENT_SORT_TYPE, InstanceExport::Type(_)) => Err(ComponentError::UnsupportedAlias {
-            what: "alias of a type an instance exports",
-            offset: at,
-        }),
+        (COMPONENT_SORT_TYPE, InstanceExport::Type(index)) => {
+            // The alias takes one index in this component's type space, and a later definition
+            // numbers from it. So the type is copied as one definition, and a type that refers to
+            // other types is refused: copying those would add indices the component does not number.
+            let definition = source
+                .ty
+                .types
+                .get(index as usize)
+                .ok_or(ComponentError::NoSuchType { index })?;
+            if refers_to_other_types(definition) {
+                return Err(ComponentError::UnsupportedAlias {
+                    what: "alias of a type that refers to other types",
+                    offset: at,
+                });
+            }
+            types.push(definition.clone());
+            Ok(())
+        }
         _ => Err(ComponentError::UnsupportedAlias {
             what: "alias of an instance export of another kind",
             offset: at,
         }),
+    }
+}
+
+/// Whether a type definition refers to other definitions of its table, by index. Only scalars are
+/// self-contained, so a definition that is not scalar at every position refers to others.
+fn refers_to_other_types(definition: &ComponentTypeDef) -> bool {
+    fn scalar(ty: &ComponentType) -> bool {
+        matches!(ty, ComponentType::Scalar(_))
+    }
+    fn all_scalar<'a>(types: impl Iterator<Item = &'a ComponentType>) -> bool {
+        types.into_iter().all(scalar)
+    }
+    match definition {
+        ComponentTypeDef::Instance(_) => true,
+        ComponentTypeDef::Func(func) => {
+            !all_scalar(func.params.iter()) || func.result.as_ref().is_some_and(|ty| !scalar(ty))
+        }
+        ComponentTypeDef::Record(fields) => !all_scalar(fields.iter().map(|field| &field.ty)),
+        ComponentTypeDef::List(ty) | ComponentTypeDef::Option(ty) => !scalar(ty),
+        ComponentTypeDef::Tuple(items) => !all_scalar(items.iter()),
+        ComponentTypeDef::Result { ok, err } => {
+            [ok, err].into_iter().flatten().any(|ty| !scalar(ty))
+        }
+        ComponentTypeDef::Variant { cases } => cases
+            .iter()
+            .filter_map(|(_, payload)| payload.as_ref())
+            .any(|ty| !scalar(ty)),
+        ComponentTypeDef::Enum(_) | ComponentTypeDef::Flags(_) => false,
     }
 }
 

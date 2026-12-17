@@ -123,3 +123,37 @@ fn a_guest_with_no_grants_is_refused_before_it_runs() {
         "an unsupplied import is refused at instantiation"
     );
 }
+
+#[test]
+fn dispatch_runs_the_handler_the_guest_registered_and_ignores_an_unknown_one() {
+    let component = Component::decode(GUEST).expect("the guest decodes");
+    let (imports, log) = host();
+    let engine =
+        tpt_wasm_runtime::Engine::new(tpt_wasm_runtime::Config::default()).expect("engine");
+    let mut instance = component
+        .instantiate_with(&engine, &imports)
+        .expect("the guest instantiates");
+    instance.call_export("run", Vec::new()).expect("run");
+
+    // The guest registered handler 1 with on-click, so dispatching it runs the handler: a write
+    // of "clicked" to storage, which is the only call it makes.
+    let before = log.lock().unwrap().len();
+    assert_eq!(
+        instance.call_export("dispatch", vec![ComponentValue::U64(1)]),
+        Ok(Vec::new())
+    );
+    let calls = log.lock().unwrap();
+    assert_eq!(
+        &calls[before..],
+        ["storage.set [String(\"clicked\"), List([U8(121), U8(101), U8(115)])]"]
+    );
+    drop(calls);
+
+    // No handler has id 99, so nothing runs and nothing is called.
+    let before = log.lock().unwrap().len();
+    assert_eq!(
+        instance.call_export("dispatch", vec![ComponentValue::U64(99)]),
+        Ok(Vec::new())
+    );
+    assert_eq!(log.lock().unwrap().len(), before);
+}
