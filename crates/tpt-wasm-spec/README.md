@@ -34,10 +34,15 @@ file that mixes binary and text modules still reports the parts that are covered
 | `run_core_suite`, `run_core_suite_with` | Run the core suite on a chosen backend |
 | `CoreCase`, `CoreOutcome` | The result of each core-suite directive |
 
+## Features
+
+- `native` runs the core suite on the native tier as well, through the runtime's `jit` feature.
+
 ## Running
 
 ```sh
 cargo test -p tpt-wasm-spec
+cargo test -p tpt-wasm-spec --features native   # also on the native tier
 ```
 
 ## Dependencies

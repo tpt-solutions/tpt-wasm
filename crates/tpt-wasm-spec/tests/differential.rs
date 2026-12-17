@@ -1011,6 +1011,7 @@ fn trap_variant(trap: &Trap) -> &'static str {
         Trap::StackOverflow => "StackOverflow",
         Trap::CallDepthExceeded => "CallDepthExceeded",
         Trap::StepsExhausted => "StepsExhausted",
+        Trap::DeadlineExceeded => "DeadlineExceeded",
         Trap::HostFailure(_) => "HostFailure",
     }
 }
