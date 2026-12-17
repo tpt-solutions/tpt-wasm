@@ -7,6 +7,24 @@ The JIT compiler for [TPT-Wasm](https://github.com/tpt-solutions/tpt-wasm).
 > through `EngineMode::Jit` in `tpt-wasm-runtime`, which needs that crate's `jit` feature: each
 > function the compiler accepts runs natively, and the rest run on the baseline.
 
+## Public API
+
+| Item | Role |
+|---|---|
+| `compile(&IrFunction)` | Compile one function on its own. It cannot call anything, since a call needs its module |
+| `compile_module(&IrModule)` | Compile every function of a module together, so they can call each other |
+| `CompiledFunction` | A compiled function. `call`, `call_i64`, `call_with_memory`, and `call_raw` run it; `code_bytes`, `params`, and `result` describe it |
+| `CompiledModule` | A compiled module. `call`, `call_with_globals`, `call_with_memory`, `call_with_host`, and `call_with_host_results` run its functions |
+| `HostCalls` (trait) | The host side of calls to imported functions |
+| `LinearMemory` | Linear memory that the caller lends to compiled code |
+| `JitError` | Why a function was refused (`Unsupported`), trapped (`Trap`), or could not run on this target (`UnsupportedTarget`) |
+| `target_id()` | The name of the current target, with `+sse4.1` where it applies. `tpt-wasm-aot` records it |
+| `mir` | The machine-level IR that every target's encoder reads |
+
+Compilation has three steps. The verified IR is lowered to the machine IR in `mir`, the encoder for
+the target turns that into machine code, and the code is installed as executable memory. The
+installation step and the host trampoline are the only places this crate uses `unsafe` code.
+
 ## What it compiles
 
 A function whose parameters and result are `i32`, `i64`, `f32`, or `f64`, and whose body is:
@@ -61,7 +79,7 @@ needs no separate channel.
 
 ## Use
 
-```rust
+```rust,ignore
 let function: &tpt_wasm_ir::IrFunction = /* a verified, lowered function */;
 let compiled = tpt_wasm_jit::compile(function)?;
 let result = compiled.call(&[7, 35])?;
@@ -70,7 +88,7 @@ let result = compiled.call(&[7, 35])?;
 A compiled function takes any number of `i32` arguments. Memory is passed as a slice, and a call
 without memory traps on any access.
 
-```rust
+```rust,ignore
 let mut memory = vec![0u8; 65536];
 let result = compiled.call_with_memory(&[16, 7], &mut memory)?;
 ```
@@ -119,3 +137,24 @@ Every encoder is compiled on every host, so its golden tests run everywhere. Ins
 needs the target.
 - On other targets the compiler refuses with `JitError::UnsupportedTarget`, after the encoder
   has accepted or refused the function.
+
+## Dependencies
+
+- `tpt-wasm-types`
+- `tpt-wasm-ir`
+- `tpt-wasm-opt`
+- `tpt-wasm-codegen`
+
+## Minimum supported Rust version
+
+Rust 1.80.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Licensed under either of Apache License, Version 2.0 or MIT license at your option.
+Copyright (c) 2026 TPT Solutions. See the
+[repository](https://github.com/tpt-solutions/tpt-wasm) for the license texts.
