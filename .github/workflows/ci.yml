@@ -15,7 +15,7 @@ jobs:
     name: Check and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Fails if a zero-unsafe crate (micro, host, capability, resource) contains
       # any `unsafe` code. See scripts/unsafe-count.sh.
@@ -65,7 +65,7 @@ jobs:
     name: Reproducible build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -79,7 +79,7 @@ jobs:
     name: Micro interpreter for wasm32
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust stable with wasm32-unknown-unknown
         uses: dtolnay/rust-toolchain@stable
@@ -95,7 +95,7 @@ jobs:
     name: Software bill of materials
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Generate CycloneDX SBOM
         run: python3 scripts/sbom.py sbom.cdx.json
@@ -117,7 +117,7 @@ jobs:
       matrix:
         target: [aarch64-unknown-linux-gnu, riscv64gc-unknown-linux-gnu]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust stable with ${{ matrix.target }}
         uses: dtolnay/rust-toolchain@stable
@@ -149,7 +149,7 @@ jobs:
             linker: riscv64-linux-gnu-gcc
             runner: qemu-riscv64 -L /usr/riscv64-linux-gnu
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install QEMU user mode and the cross linker
         run: |
@@ -176,7 +176,7 @@ jobs:
     name: License and advisory audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install cargo-deny
         uses: EmbarkStudios/cargo-deny-action@v2
@@ -188,7 +188,7 @@ jobs:
     name: Lean 4 proofs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # elan-actions/elan does not exist on GitHub, so install elan from the
       # official installer. No default toolchain is set: `lake build` reads
@@ -237,7 +237,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install elan
         run: |
@@ -277,7 +277,7 @@ jobs:
     name: WebAssembly spec tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
