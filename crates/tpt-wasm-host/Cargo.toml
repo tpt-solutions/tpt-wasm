@@ -6,6 +6,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 documentation = "https://docs.rs/tpt-wasm-host"
 keywords = ["webassembly", "wasm", "capabilities", "sandbox", "determinism"]
@@ -13,7 +14,8 @@ categories = ["wasm"]
 
 [dependencies]
 tpt-wasm-types.workspace = true
-tpt-wasm-runtime.workspace = true
+# Written out, not `workspace = true`: cargo ignores `default-features = false` under workspace inheritance.
+tpt-wasm-runtime = { path = "../tpt-wasm-runtime", version = "0.1.0", default-features = false }
 tpt-wasm-capability.workspace = true
 tpt-wasm-resource.workspace = true
 

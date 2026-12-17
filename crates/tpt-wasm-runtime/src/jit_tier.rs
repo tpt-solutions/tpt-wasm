@@ -15,9 +15,9 @@
 
 use tpt_wasm_codegen::{HostBoundary, SharedGlobal};
 use tpt_wasm_ir::{IrImport, IrModule};
+use tpt_wasm_types::Value;
 #[cfg(feature = "jit")]
-use tpt_wasm_types::ValueType;
-use tpt_wasm_types::{GuestMemory, Value};
+use tpt_wasm_types::{GuestMemory, ValueType};
 
 use crate::native_cache::NativeCache;
 use crate::RuntimeError;
@@ -296,6 +296,9 @@ impl JitTier {
 /// The host calls of a native call: the module's imports, and its host boundary. A call goes through the same
 /// `invoke_import` the baseline uses, so a host call has one implementation, and a failure is kept whole so the
 /// call can report it as the baseline reports it.
+// Without the `jit` feature the native call is refused before any host call is made, so nothing reads these
+// fields; they are still built by the shared call path.
+#[cfg_attr(not(feature = "jit"), allow(dead_code))]
 pub(crate) struct NativeHost<'a> {
     pub(crate) imports: &'a [IrImport],
     pub(crate) host: Option<&'a mut dyn HostBoundary>,

@@ -6,6 +6,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 documentation = "https://docs.rs/tpt-wasm-cli"
 keywords = ["webassembly", "wasm", "cli", "runner", "tooling"]
@@ -17,3 +18,4 @@ path = "src/main.rs"
 
 [dependencies]
 tpt-wasm.workspace = true
+tpt-wasm-format.workspace = true

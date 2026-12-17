@@ -6,6 +6,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 documentation = "https://docs.rs/tpt-wasm-runtime"
 keywords = ["webassembly", "wasm", "runtime", "engine", "interpreter"]
@@ -32,11 +33,11 @@ tpt-wasm-aot = { workspace = true, optional = true }
 # Windows has no owner or permission check in the standard library, so the native cache reads
 # the access control lists through the Win32 API.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"], optional = true }
 
 [features]
 default = ["jit"]
-jit = ["dep:tpt-wasm-jit", "dep:tpt-wasm-aot"]
+jit = ["dep:tpt-wasm-jit", "dep:tpt-wasm-aot", "dep:windows-sys"]
 
 [[example]]
 name = "native_bench"

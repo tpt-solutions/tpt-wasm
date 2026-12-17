@@ -31,10 +31,6 @@ edition = "2021"
 authors = ["TPT Solutions"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tpt-solutions/tpt-wasm"
-homepage = "https://github.com/tpt-solutions/tpt-wasm"
-documentation = "https://docs.rs/tpt-wasm"
-keywords = ["webassembly", "wasm", "runtime", "interpreter"]
-categories = ["wasm"]
 rust-version = "1.80"
 
 [workspace.metadata.tpt-wasm]
@@ -51,11 +47,8 @@ tpt-wasm-runtime  = { path = "crates/tpt-wasm-runtime",  version = "0.1.0" }
 tpt-wasm-host     = { path = "crates/tpt-wasm-host",     version = "0.1.0" }
 tpt-wasm-wasi    = { path = "crates/tpt-wasm-wasi",    version = "0.1.0" }
 tpt-wasm-capability = { path = "crates/tpt-wasm-capability", version = "0.1.0" }
-tpt-wasm-component = { path = "crates/tpt-wasm-component", version = "0.1.0" }
 tpt-wasm-resource = { path = "crates/tpt-wasm-resource", version = "0.1.0" }
 tpt-wasm-semantics = { path = "crates/tpt-wasm-semantics", version = "0.1.0" }
-tpt-wasm-verify   = { path = "crates/tpt-wasm-verify",   version = "0.1.0" }
-tpt-wasm-spec    = { path = "crates/tpt-wasm-spec",    version = "0.1.0" }
 tpt-wasm-ir       = { path = "crates/tpt-wasm-ir",       version = "0.1.0" }
 tpt-wasm-opt      = { path = "crates/tpt-wasm-opt",      version = "0.1.0" }
 tpt-wasm-codegen  = { path = "crates/tpt-wasm-codegen",  version = "0.1.0" }
