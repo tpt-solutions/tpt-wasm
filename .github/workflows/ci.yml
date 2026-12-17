@@ -73,6 +73,22 @@ jobs:
       - name: Build twice and compare
         run: bash scripts/repro-check.sh
 
+  # The Micro interpreter is the reference semantics and has no platform code, so it should also build
+  # as WebAssembly. A regression here usually means a dependency started using the OS.
+  wasm32:
+    name: Micro interpreter for wasm32
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable with wasm32-unknown-unknown
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: cargo check tpt-wasm-micro for wasm32
+        run: cargo check -p tpt-wasm-micro --target wasm32-unknown-unknown
+
   # The bill of materials is built from the locked dependency graph and kept as a
   # workflow artifact, so every run records exactly what it was built from.
   sbom:
