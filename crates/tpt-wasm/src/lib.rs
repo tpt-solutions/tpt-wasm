@@ -20,6 +20,7 @@ pub use tpt_wasm_capability::{
     Operation, Permission, Permissions,
 };
 pub use tpt_wasm_decode::{decode, encode, DecodeError, EncodeError, Module};
+pub use tpt_wasm_host::trace;
 pub use tpt_wasm_host::{
     CapabilityHostFunction, ControlledFilesystem, DeterministicRng, DeterministicScheduler,
     EffectRecord, ExecutionMode, Host, HostError, NetworkPolicy, VirtualClock,

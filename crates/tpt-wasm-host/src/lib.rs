@@ -20,6 +20,8 @@ use tpt_wasm_capability::{
 use tpt_wasm_resource::ResourceTable;
 use tpt_wasm_types::{FunctionType, Value};
 
+pub mod trace;
+
 /// Execution mode for the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ExecutionMode {
@@ -470,6 +472,12 @@ impl Host {
     pub fn install_replay(&mut self, records: Vec<EffectRecord>) {
         self.replay = records;
         self.replay_cursor = 0;
+    }
+
+    /// How many installed replay records have not been consumed yet. A replay that finishes with
+    /// records left over made fewer host calls than the recording did.
+    pub fn replay_remaining(&self) -> usize {
+        self.replay.len().saturating_sub(self.replay_cursor)
     }
 
     pub fn invoke(
