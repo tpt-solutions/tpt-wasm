@@ -150,6 +150,18 @@ impl Preview1 {
     /// This replaces any binding the same names had on the linker. Do not install this
     /// and a capability-backed [`WasiAdapter`](crate::WasiAdapter) for the same names.
     pub fn define(&self, linker: &mut Linker) {
+        self.define_with(linker, None);
+    }
+
+    /// As [`define`](Self::define), but every call first asks `guard` whether it may run.
+    /// A refused call does nothing: the guest's call fails with the guard's message, and
+    /// no state changes. The guard is consulted once per call, before the function's
+    /// argument handling, so a denied `proc_exit` does not record an exit code.
+    pub fn define_guarded(&self, linker: &mut Linker, guard: Arc<dyn CallGuard>) {
+        self.define_with(linker, Some(guard));
+    }
+
+    fn define_with(&self, linker: &mut Linker, guard: Option<Arc<dyn CallGuard>>) {
         for function in Function::ALL {
             linker.define_function(
                 crate::PREVIEW1_MODULE,
@@ -157,6 +169,7 @@ impl Preview1 {
                 Implementation {
                     function,
                     state: Arc::clone(&self.state),
+                    guard: guard.clone(),
                 },
             );
         }
@@ -375,9 +388,21 @@ impl Function {
 }
 
 /// A Preview 1 function bound to one configuration's shared state.
+/// Decides, before a Preview 1 call runs, whether the call may proceed.
+///
+/// The guard sees the function's name (for example `fd_write`) and answers `Ok` to let it
+/// run or `Err` with a message to refuse it. A refusal leaves the call with no effect and
+/// fails the guest's call with the message. Guards are called from the guest's thread, so
+/// they must not block on the guest.
+pub trait CallGuard: Send + Sync {
+    /// Check a call to the Preview 1 function `function` before it runs.
+    fn check(&self, function: &str) -> Result<(), String>;
+}
+
 struct Implementation {
     function: Function,
     state: Arc<Mutex<State>>,
+    guard: Option<Arc<dyn CallGuard>>,
 }
 
 impl HostFunction for Implementation {
@@ -394,6 +419,9 @@ impl HostFunction for Implementation {
         memory: Option<&mut dyn GuestMemory>,
         args: &[Value],
     ) -> Result<Vec<Value>, String> {
+        if let Some(guard) = &self.guard {
+            guard.check(self.function.name())?;
+        }
         let mut state = self
             .state
             .lock()

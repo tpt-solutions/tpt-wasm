@@ -2534,3 +2534,122 @@ fn run_with_stdout(mode: EngineMode, calls: &[(&str, Vec<Arg>)]) -> Vec<Value> {
     let (mut instance, _) = instantiate(mode, config, module);
     instance.call("run", Vec::new()).expect("run returns")
 }
+
+/// A guard that refuses every call and records what it was asked.
+struct Refuse {
+    asked: Mutex<Vec<String>>,
+    message: &'static str,
+}
+
+impl super::CallGuard for Refuse {
+    fn check(&self, function: &str) -> Result<(), String> {
+        self.asked
+            .lock()
+            .expect("not poisoned")
+            .push(function.to_owned());
+        Err(self.message.to_owned())
+    }
+}
+
+/// A guard that allows every call and records what it was asked.
+#[derive(Default)]
+struct Allow {
+    asked: Mutex<Vec<String>>,
+}
+
+impl super::CallGuard for Allow {
+    fn check(&self, function: &str) -> Result<(), String> {
+        self.asked
+            .lock()
+            .expect("not poisoned")
+            .push(function.to_owned());
+        Ok(())
+    }
+}
+
+/// Instantiate `module` with the Preview 1 functions behind `guard`.
+fn instantiate_guarded(
+    mode: EngineMode,
+    module: Module,
+    guard: Arc<dyn super::CallGuard>,
+) -> (Instance, Preview1) {
+    let preview1 = Preview1::new(Preview1Config::default());
+    let mut engine = Engine::new(Config {
+        engine_mode: mode,
+        ..Config::default()
+    })
+    .expect("accepted");
+    preview1.define_guarded(engine.linker_mut(), guard);
+    let instance = engine
+        .instantiate(module)
+        .unwrap_or_else(|error| panic!("{mode:?}: the fixture must instantiate: {error:?}"));
+    (instance, preview1)
+}
+
+fn proc_exit_module() -> Module {
+    use ValueType::I32;
+    module(
+        &[("proc_exit", signature(&[I32], &[]))],
+        signature(&[], &[]),
+        body(&[(0, vec![3])]),
+        Vec::new(),
+    )
+}
+
+#[test]
+fn a_refused_call_does_nothing_and_the_guest_sees_the_guard_message() {
+    for mode in BOTH {
+        let guard = Arc::new(Refuse {
+            asked: Mutex::new(Vec::new()),
+            message: "proc_exit is not granted",
+        });
+        let (mut instance, preview1) = instantiate_guarded(mode, proc_exit_module(), guard.clone());
+        let error = instance
+            .call("run", Vec::new())
+            .expect_err("a refused call fails the guest");
+        assert!(
+            matches!(&error, RuntimeError::HostFunction { message, .. }
+                if message.contains("proc_exit is not granted")),
+            "{mode:?}: the refusal is reported, got {error:?}"
+        );
+        assert_eq!(
+            preview1.exit_code(),
+            None,
+            "{mode:?}: a refused proc_exit records no exit code"
+        );
+        assert_eq!(
+            guard.asked.lock().expect("not poisoned").as_slice(),
+            ["proc_exit"],
+            "{mode:?}: the guard saw the call by name"
+        );
+    }
+}
+
+#[test]
+fn an_allowed_call_runs_after_the_guard_sees_it() {
+    for mode in BOTH {
+        let guard = Arc::new(Allow::default());
+        let (mut instance, preview1) = instantiate_guarded(mode, proc_exit_module(), guard.clone());
+        let _ = instance.call("run", Vec::new());
+        assert_eq!(
+            preview1.exit_code(),
+            Some(3),
+            "{mode:?}: an allowed proc_exit runs"
+        );
+        assert_eq!(
+            guard.asked.lock().expect("not poisoned").as_slice(),
+            ["proc_exit"],
+            "{mode:?}: the guard was consulted once"
+        );
+    }
+}
+
+#[test]
+fn undefended_define_is_unchanged_by_the_guard_hook() {
+    for mode in BOTH {
+        let (mut instance, preview1) =
+            instantiate(mode, Preview1Config::default(), proc_exit_module());
+        let _ = instance.call("run", Vec::new());
+        assert_eq!(preview1.exit_code(), Some(3), "{mode:?}");
+    }
+}
