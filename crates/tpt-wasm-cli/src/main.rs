@@ -26,7 +26,7 @@ Usage:
   tpt-wasm inspect  [--capabilities] <module>
   tpt-wasm run  [--mode <mode>] <module> <export> [args...]
   tpt-wasm diff <module> <export> [args...]
-  tpt-wasm replay <trace> <module>
+  tpt-wasm replay <trace> <module> [--policy <file>]
   tpt-wasm --version
 
 A module is a binary .wasm file, or a text .wat file that is compiled first.
@@ -34,6 +34,11 @@ Modes:     micro (default), baseline, optimizing, jit
 Arguments: i32:<n>  i64:<n>  f32:<x>  f64:<x>
 Replay:    re-runs the export a trace recorded, feeding the recorded host effects back
            instead of calling any capability, and checks the result and the effects match
+Policy:    with --policy <file>, the replay runs only if the policy grants every capability the
+           trace used, with each permission its operations needed. The file is TOML:
+             [[capability]]
+             id = 'sensor'
+             permissions = ['read']
 
 Exit status: 0 success, 1 failure or divergence, 2 usage error";
 
@@ -197,8 +202,14 @@ fn signature(params: &[ValueType], results: &[ValueType]) -> String {
 /// which hands back the recorded results in order and calls no live capability. The replay passes
 /// only if the result matches the one recorded and every recorded effect was used.
 fn replay_command(args: &[String]) -> CliResult {
-    let [trace_path, module_path] = args else {
-        return Err(usage("replay takes a trace file and a module path"));
+    let (trace_path, module_path, policy_path) = match args {
+        [trace, module] => (trace, module, None),
+        [trace, module, flag, policy] if flag == "--policy" => (trace, module, Some(policy)),
+        _ => {
+            return Err(usage(
+                "replay takes a trace file, a module path, and optionally --policy <file>",
+            ))
+        }
     };
     let text =
         fs::read_to_string(trace_path).map_err(|error| failed(format!("{trace_path}: {error}")))?;
@@ -215,6 +226,15 @@ fn replay_command(args: &[String]) -> CliResult {
         }
     }
 
+    if let Some(policy_path) = policy_path {
+        let policy = read_policy(policy_path)?;
+        check_policy(&trace, &policy).map_err(|reason| {
+            failed(format!(
+                "{trace_path} is not allowed by {policy_path}: {reason}"
+            ))
+        })?;
+    }
+
     let result = replay(&trace, &bytes, &module).map_err(failed)?;
     let shown: Vec<String> = result.iter().map(format_value).collect();
     println!(
@@ -224,6 +244,101 @@ fn replay_command(args: &[String]) -> CliResult {
         trace.effects.len()
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// The permissions a replay policy grants, by capability id.
+type Policy = BTreeMap<String, Vec<Permission>>;
+
+/// Reads a replay policy: one `[[capability]]` table per granted capability, with an `id` and a
+/// `permissions` list of `read`, `write` and `execute`. Any other key is refused, so a misspelt
+/// one cannot silently grant less than the file says.
+fn read_policy(path: &str) -> Result<Policy, CliError> {
+    let text = fs::read_to_string(path).map_err(|error| failed(format!("{path}: {error}")))?;
+    let table: toml::Table =
+        toml::from_str(&text).map_err(|error| failed(format!("{path}: {error}")))?;
+    for key in table.keys() {
+        if key != "capability" {
+            return Err(failed(format!(
+                "{path}: unknown key `{key}`; a policy has only [[capability]] tables"
+            )));
+        }
+    }
+    let entries = match table.get("capability") {
+        None => return Ok(Policy::new()),
+        Some(toml::Value::Array(entries)) => entries,
+        Some(_) => {
+            return Err(failed(format!(
+                "{path}: `capability` must be [[capability]] tables"
+            )))
+        }
+    };
+    let mut policy = Policy::new();
+    for entry in entries {
+        let toml::Value::Table(entry) = entry else {
+            return Err(failed(format!("{path}: each `capability` must be a table")));
+        };
+        let id = match entry.get("id") {
+            Some(toml::Value::String(id)) if !id.is_empty() => id.clone(),
+            _ => {
+                return Err(failed(format!(
+                    "{path}: each [[capability]] needs a non-empty `id`"
+                )))
+            }
+        };
+        let names = match entry.get("permissions") {
+            Some(toml::Value::Array(names)) => names,
+            _ => {
+                return Err(failed(format!(
+                    "{path}: [[capability]] {id} needs a `permissions` list"
+                )))
+            }
+        };
+        let mut permissions = Vec::new();
+        for name in names {
+            let permission = match name.as_str() {
+                Some("read") => Permission::Read,
+                Some("write") => Permission::Write,
+                Some("execute") => Permission::Execute,
+                _ => {
+                    return Err(failed(format!(
+                        "{path}: [[capability]] {id} has `{name}`; permissions are read, write or execute"
+                    )))
+                }
+            };
+            if !permissions.contains(&permission) {
+                permissions.push(permission);
+            }
+        }
+        if policy.insert(id.clone(), permissions).is_some() {
+            return Err(failed(format!("{path}: capability {id} is granted twice")));
+        }
+    }
+    Ok(policy)
+}
+
+/// Checks that every effect the trace recorded is allowed by the policy: its capability is granted,
+/// and the granted permissions include the one its operation needs. Refuses the first that is not.
+fn check_policy(trace: &Trace, policy: &Policy) -> Result<(), String> {
+    for effect in &trace.effects {
+        let capability = effect.capability.as_str();
+        let needed = effect.operation.permission();
+        match policy.get(capability) {
+            None => {
+                return Err(format!(
+                    "the trace calls {capability}.{}, and the policy grants nothing to {capability}",
+                    effect.operation.as_str()
+                ))
+            }
+            Some(granted) if !granted.contains(&needed) => {
+                return Err(format!(
+                    "the trace calls {capability}.{}, which needs {needed:?}, and the policy does not grant it",
+                    effect.operation.as_str()
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// The implementation registered for a replayed capability. A replay answers from the trace, so

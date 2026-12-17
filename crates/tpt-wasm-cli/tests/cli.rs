@@ -310,3 +310,124 @@ fn replay_names_the_line_of_a_malformed_trace() {
     let _ = fs::remove_file(module);
     let _ = fs::remove_file(trace);
 }
+
+fn policy_file(name: &str, text: &str) -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("tpt-wasm-cli-{}-{name}.toml", std::process::id()));
+    fs::write(&path, text).expect("write the test policy");
+    path
+}
+
+#[test]
+fn replay_runs_when_the_policy_grants_what_the_trace_used() {
+    let module = module_file("policy-ok", CALL_WASM);
+    let trace = trace_file("policy-ok", RECORDED);
+    let policy = policy_file(
+        "policy-ok",
+        "[[capability]]\nid = \"env\"\npermissions = [\"execute\"]\n",
+    );
+    let output = tpt_wasm(&[
+        "replay",
+        trace.to_str().unwrap(),
+        module.to_str().unwrap(),
+        "--policy",
+        policy.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let _ = fs::remove_file(module);
+    let _ = fs::remove_file(trace);
+    let _ = fs::remove_file(policy);
+}
+
+#[test]
+fn replay_refuses_a_capability_the_policy_does_not_grant() {
+    let module = module_file("policy-missing", CALL_WASM);
+    let trace = trace_file("policy-missing", RECORDED);
+    let policy = policy_file(
+        "policy-missing",
+        "[[capability]]\nid = \"other\"\npermissions = [\"execute\"]\n",
+    );
+    let output = tpt_wasm(&[
+        "replay",
+        trace.to_str().unwrap(),
+        module.to_str().unwrap(),
+        "--policy",
+        policy.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("the policy grants nothing to env"),
+        "{}",
+        stderr(&output)
+    );
+    let _ = fs::remove_file(module);
+    let _ = fs::remove_file(trace);
+    let _ = fs::remove_file(policy);
+}
+
+#[test]
+fn replay_refuses_a_permission_the_policy_does_not_grant() {
+    let module = module_file("policy-perm", CALL_WASM);
+    let trace = trace_file("policy-perm", RECORDED);
+    let policy = policy_file(
+        "policy-perm",
+        "[[capability]]\nid = \"env\"\npermissions = [\"read\"]\n",
+    );
+    let output = tpt_wasm(&[
+        "replay",
+        trace.to_str().unwrap(),
+        module.to_str().unwrap(),
+        "--policy",
+        policy.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("needs Execute, and the policy does not grant it"),
+        "{}",
+        stderr(&output)
+    );
+    let _ = fs::remove_file(module);
+    let _ = fs::remove_file(trace);
+    let _ = fs::remove_file(policy);
+}
+
+#[test]
+fn a_policy_with_an_unknown_key_is_refused_with_status_1() {
+    let module = module_file("policy-key", CALL_WASM);
+    let trace = trace_file("policy-key", RECORDED);
+    let policy = policy_file(
+        "policy-key",
+        "[[capability]]\nid = \"env\"\npermission = [\"execute\"]\n",
+    );
+    let output = tpt_wasm(&[
+        "replay",
+        trace.to_str().unwrap(),
+        module.to_str().unwrap(),
+        "--policy",
+        policy.to_str().unwrap(),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("needs a `permissions` list"),
+        "{}",
+        stderr(&output)
+    );
+    let _ = fs::remove_file(module);
+    let _ = fs::remove_file(trace);
+    let _ = fs::remove_file(policy);
+}
+
+#[test]
+fn replay_with_a_policy_flag_but_no_file_is_a_usage_error() {
+    let module = module_file("policy-usage", CALL_WASM);
+    let trace = trace_file("policy-usage", RECORDED);
+    let output = tpt_wasm(&[
+        "replay",
+        trace.to_str().unwrap(),
+        module.to_str().unwrap(),
+        "--policy",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let _ = fs::remove_file(module);
+    let _ = fs::remove_file(trace);
+}
