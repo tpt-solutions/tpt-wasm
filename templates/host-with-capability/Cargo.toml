@@ -1,0 +1,13 @@
+[package]
+name = "{{project-name}}"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+# TPT-Wasm is not yet on crates.io, so these come from git. Pin a revision for
+# reproducible builds, for example with `rev = "<commit>"`.
+tpt-wasm = { git = "https://github.com/tpt-solutions/tpt-wasm" }
+tpt-wasm-capability = { git = "https://github.com/tpt-solutions/tpt-wasm" }
+tpt-wasm-types = { git = "https://github.com/tpt-solutions/tpt-wasm" }

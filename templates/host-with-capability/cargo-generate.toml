@@ -1,0 +1,3 @@
+[template]
+cargo_generate_version = ">=0.20.0"
+description = "A host application that runs one guest module and grants it one capability"

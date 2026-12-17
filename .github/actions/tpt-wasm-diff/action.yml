@@ -1,0 +1,59 @@
+# Runs one export of a module on every tpt-wasm engine mode, and fails the job if the modes
+# disagree. The Micro interpreter is the reference; the others must produce the same result.
+#
+# Usage, after actions/checkout if the module is in the repository:
+#
+#   - uses: tpt-solutions/tpt-wasm/.github/actions/tpt-wasm-diff@master
+#     with:
+#       module: tests/fixtures/add.wasm
+#       export: add
+#       args: i32:2 i32:3
+#
+name: tpt-wasm diff
+description: Run an export on every engine mode, and fail if the modes disagree
+
+inputs:
+  module:
+    description: Path to a binary .wasm or text .wat module
+    required: true
+  export:
+    description: Name of the exported function to call
+    required: true
+  args:
+    description: Typed arguments, separated by spaces, such as "i32:2 i32:3"
+    required: false
+    default: ""
+  revision:
+    description: Commit of tpt-wasm to build the CLI from. Empty means the default branch.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install a Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Build the tpt-wasm command line
+      shell: bash
+      env:
+        REVISION: ${{ inputs.revision }}
+      run: |
+        set -euo pipefail
+        if [ -n "$REVISION" ]; then
+          cargo install --locked --git https://github.com/tpt-solutions/tpt-wasm --rev "$REVISION" tpt-wasm-cli
+        else
+          cargo install --locked --git https://github.com/tpt-solutions/tpt-wasm tpt-wasm-cli
+        fi
+
+    - name: Run the export on every engine mode
+      shell: bash
+      env:
+        MODULE: ${{ inputs.module }}
+        EXPORT: ${{ inputs.export }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -uo pipefail
+        # ARGS is split on spaces on purpose: each word is one typed argument.
+        # shellcheck disable=SC2086
+        tpt-wasm diff "$MODULE" "$EXPORT" $ARGS
