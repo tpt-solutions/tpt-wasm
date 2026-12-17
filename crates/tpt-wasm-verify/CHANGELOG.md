@@ -9,17 +9,22 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The verification ladder, `VerificationLevel`, from V0 (type invariants) to V6 (machine-code
+- The verification ladder, `VerificationLevel`, with levels V0 (type invariants) through V6 (machine-code
   refinement) (`d1d0e56`).
-- The V4 correspondence, with IR projection into the formal model through
-  `project_function_to_model` and `IrProjectionError` (`94eef19`).
-- The V6 lowering skeleton, recording which links to machine code are still missing
-  (`48b24ef`).
-- The V5 correspondence checks for the optimizer: the per-step and per-run facts, and the
-  dead-value-elimination proof (`4348aab`, `ea39052`, `bf79190`).
-- A record of a model bug that the dead-value-elimination proof exposed (`bf79190`).
+- `check_v0`, the executable type and configuration checker (`d1d0e56`).
+- `project_function_to_model` and `IrProjectionError`, which project an IR function into the
+  `tpt-wasm-semantics` model (`d1d0e56`, `bb9c476`).
+- Host-boundary and reference coverage for the IR projection (`8546b73`, `74bc07f`), and lowering of
+  structured control flow, memory, globals, calls, and tables (`b3216ac`).
+- Projection of table instructions (`63f1cc9`), bulk memory (`8300d50`), and `table.get` and
+  `table.set` (`aefc6b3`).
+
+### Fixed
+
+- Core-suite bugs found and fixed while the projection was tested (`52d82a5`).
 
 ### Notes
 
-- The V0 checker and the initial V4 projection are executable Rust. The full V1–V4 properties
-  and the V6 machine-code refinement are proof obligations that are not yet discharged.
+- Status: the V0 checker and the initial V4 projection are executable. The full V1 to V4
+  properties and the proof work are pending. V6 needs native code generation to be checked.
+- The Lean 4 proofs are in the repository's `formal/` directory and are not part of the Cargo build.

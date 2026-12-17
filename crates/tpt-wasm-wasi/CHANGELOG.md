@@ -9,12 +9,23 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- `PREVIEW1_MODULE` and the `Preview1Function` labels for the common WASI Preview 1 imports
-  (`d1d0e56`).
-- `WasiAdapter`, which binds imports to capability operations on a shared `Host`, with
-  `bind`, `bind_function`, `define`, `bindings`, and `binding` (`d1d0e56`).
+- The WASI Preview 1 core against explicit grants: arguments, environment, clocks, random, the
+  standard streams, and files in granted directory trees (`5b00b7f`).
+- An in-memory filesystem and virtual-clock polling (`228fa37`).
+- `path_rename`, within one granted tree (`dbaef25`), and `fd_readdir` for granted directories
+  (`07a446a`).
+- `fd_sync`, `fd_datasync`, `fd_advise`, and `fd_allocate` (`b8f6e39`), and `fd_renumber`, which refuses
+  to move the grants or the stdio numbers (`1485b59`).
+- `fd_pread`, `fd_pwrite`, `fd_filestat_set_size`, and `fd_fdstat_set_rights` (`b79b34f`).
+- Usage of the granted trees reported as the allocation statistic beyond linear memory (`00959cf`).
+- The binding facade, `WasiAdapter`, which `tpt-wasm-wasi` wraps from `tpt-wasm-host` (`d1d0e56`).
+
+### Changed
+
+- Links and file timestamps are refused with `ENOTSUP`, and only empty descriptor flags are accepted
+  (`8bdbd26`).
 
 ### Notes
 
-- This is a facade. It does not provide a complete WASI ABI, POSIX access, or implicit
-  authority over any resource. Each binding is explicit and must name its capability.
+- This is not a complete WASI ABI. Sockets, the Preview 2 interfaces, and host-directory grants are
+  not provided.

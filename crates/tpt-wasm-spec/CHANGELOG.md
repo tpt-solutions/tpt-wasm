@@ -9,12 +9,27 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- A harness for the upstream binary-format test suite, handling `(module binary ...)`,
-  `assert_malformed`, and `assert_invalid` (`876b293`).
-- The vendored binary-format suite, run to completion (`95c728d`).
-- The vendored core memory suite, with its directives run on both execution backends
-  (`dbf1205`). Eleven core test files are vendored, with `testdata/PROVENANCE.md` recording
-  their revision (`609de6a`).
-- Core control-flow and numeric-operation suite (`52d82a5`).
-- Linking of instances through the `register` directive (`f15df05`).
-- A generated-program differential harness that compares the backends (`e598072`).
+- The spec harness, which parses `.wast` files and runs their `(module binary ...)` directives, with
+  `assert_malformed` and `assert_invalid` checked by the stage that rejects them (`876b293`,
+  `3804018`).
+- The binary-format suite, which closed the gaps it found in the decoder (`95c728d`) and the
+  element-segment forms (`0932bfb`).
+- The core control-flow and numeric-operation suite (`52d82a5`), and the core memory suite, 981
+  directives run on both backends (`dbf1205`).
+- `register` directives for linking instances, and the spectest table (`f15df05`, `1320aa1`).
+- Vendored upstream files at the pinned revision: the core suite (`609de6a`), `data.wast` and
+  `token.wast` (`5dbe052`), and the reference-type files (`24c9fd7`).
+- The core suite runs through the baseline (`c774db8`) and on the native tier (`0a65940`).
+- A differential harness over 2,000 generated modules, comparing both backends (`e598072`).
+- Extended constant expressions and passive data segments (`4770329`, `2ea6a32`).
+- Externref tables and segments on the interpreter (`e165275`).
+
+### Changed
+
+- Global and memory spectest definitions allow `global.get` and trap on bad segments (`eab5fdc`).
+
+### Notes
+
+- The `reason` strings in the upstream tests are not matched. A test that checks wording would not
+  test the behaviour.
+- Directives the harness does not interpret are skipped, not failed.

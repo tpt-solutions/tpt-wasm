@@ -9,13 +9,19 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The differential oracle: `differential_check` and `check`, which run a module on the Micro
-  Interpreter, the baseline, and the optimizing engine, and require the same results
+- The differential oracle, which runs a module that decodes, validates, and imports nothing on the
+  Micro Interpreter, the baseline, and the optimizing engine, and requires the same answers
   (`d4dc3bb`).
-- `Verdict` and `CallOutcome`, so a caller can tell an agreement from an input that was never
-  run (`d4dc3bb`).
-- A fuzz target that drives the oracle, in the repository's `fuzz/` directory (`d4dc3bb`).
+- A fuzz target over the oracle, in the repository's `fuzz/` directory (`d4dc3bb`).
+- `check` (which reports what was compared), `differential_check`, `agree`, `Verdict`, and
+  `CallOutcome`.
+
+### Fixed
+
+- Memory is capped, so fuzzed declarations cannot exhaust the host (`fcaf3a9`).
 
 ### Notes
 
-- `publish = false`. This crate is development infrastructure, not a published API.
+- The crate is `publish = false`. It is development infrastructure.
+- Modules that import, bytes that do not validate, and non-numeric exports are out of scope, as the
+  README describes.

@@ -9,14 +9,27 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The Micro Interpreter (Golden Machine): `Machine`, `Step`, `Store`, `ExecutionConfig`,
-  `ExecutionMode`, and `DeterministicRng` (`d1d0e56`).
-- Reference instructions in the interpreter (`74bc07f`).
-- Control-flow and numeric-operation behaviour checked by the core spec-test suite
-  (`52d82a5`).
-- `#![forbid(unsafe_code)]`, which enforces the zero-unsafe policy at compile time (`8cf57d9`).
+- The Micro Interpreter, as the reference machine for the implemented MVP core (`d1d0e56`).
+- Reference instructions (`74bc07f`), bulk memory instructions (`19f6ed5`), and table instructions
+  with element segments and typed references (`d0d33e0`).
+- `table.get` and `table.set` (`aefc6b3`).
+- Multi-memory execution (`808f5e3`).
+- The instance limit, with a test that refuses the instance past it (`ee09849`).
+- A wall-clock deadline for one call, enforced by the interpreter and reported as
+  `Trap::DeadlineExceeded` (`462811d`).
+- Profiling of each call, and host memory lent to host functions (`5260cc0`).
+- Instruction byte offsets and DWARF line tables for source positions (`d01d034`).
 
 ### Fixed
 
-- Interpreter behaviour corrected where the core spec suite found it disagreeing with the
-  specification (`52d82a5`).
+- The core control-flow and numeric-operation suite found and fixed interpreter bugs (`52d82a5`).
+
+### Changed
+
+- Forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
+- The README describes the design invariants and the step-by-step execution model.
+
+### Notes
+
+- Traps are values. A Rust panic in this crate is a bug.
+- Micro is the reference every other backend is compared with.

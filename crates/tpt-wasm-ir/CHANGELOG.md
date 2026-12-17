@@ -9,17 +9,27 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The TPT IR for straight-line code with stable local slots and direct calls, and the
-  `LoweringError` that refuses anything the IR does not represent (`d1d0e56`).
+- The TPT IR, with `IrModule`, `IrFunction`, basic blocks, `IrInstr`, and `Terminator`, and
+  lowering from a validated module through `lower_module` (`d1d0e56`).
 - Multi-block IR with dominance verification (`bb9c476`).
-- Lowering of structured control flow, memory, globals, calls, and tables (`b3216ac`).
-- Reference instructions in the IR (`74bc07f`).
-- Table and global imports (`0481815`).
-- `lower_and_verify`, which returns a `VerifiedIrModule` holding the module and its
-  certificate.
-- `IrModule`, `IrFunction`, `BasicBlock`, `IrInstr`, and `Terminator` as the public IR types.
+- Structured control flow, memory, globals, calls, and tables (`b3216ac`).
+- Reference instructions (`74bc07f`), and host-boundary support for calls (`8546b73`).
+- Table and global imports on both backends (`0481815`).
+- `table.get` and `table.set` (`aefc6b3`), table instructions with passive element segments
+  (`63f1cc9`), and deferred element offsets with host function references (`b075ac6`).
+- Bulk memory instructions (`8300d50`), data segments whose offset is an imported global
+  (`f516885`), and globals initialized from other globals (`8e3045f`).
+- Cross-instance calls (`2119813`) and modules with more than one memory (`808f5e3`).
+- `lower_and_verify` and `verify_module`, with `VerifiedIrModule` and an `IrVerificationCertificate`.
+- `verify_module_within`, with the `DEFAULT_VERIFICATION_WORK` budget (`e96ef83`).
 
-### Fixed
+### Changed
 
-- Lowering bugs found by the generated-program sweep (`6a031c8`, `4d2d5a8`) and by the core
-  spec suite (`c774db8`).
+- Verification work is bounded, and the dominance walk follows defined values (`e96ef83`).
+- Predecessor lists are built once and branch targets are indexed (`498a709`).
+
+### Notes
+
+- Lowering is conservative. It refuses any construct this IR version does not represent.
+- The IR is independent of the Micro interpreter. The optimizer and the backends are written against
+  the rules in the README.

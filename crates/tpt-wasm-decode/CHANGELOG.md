@@ -9,15 +9,23 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- Binary format decoder, `decode`, and encoder, `encode`, with `DecodeError` and `EncodeError`
-  (`d1d0e56`).
-- A spec test harness that runs the upstream binary-format suite against the decoder
-  (`876b293`).
-- Reading of all eight element-segment encodings (`0932bfb`).
+- Binary decoder (`decode`) and encoder (`encode`), with the error types `DecodeError` and
+  `EncodeError` (`d1d0e56`).
+- Reading all eight element-segment encodings (`0932bfb`).
+- Passive data segments and the data count section (`2ea6a32`).
+- Extended constant expressions (`4770329`).
+- Table instructions, element segments, and typed references on the interpreter (`d0d33e0`).
+- `function_body_offsets`, which locates each function body for debugging (`d01d034`).
 
 ### Fixed
 
-- Four decoder bugs found by closing the binary-format spec suite (`95c728d`).
-- Two decoder bugs found while building the first spec test harness (`876b293`).
-- Two of the four remaining element-segment gaps, closed by reading the full set of encodings
-  (`0932bfb`).
+- Closing the binary-format spec suite fixed four decoder bugs (`95c728d`), and the first harness
+  run fixed two more (`876b293`).
+
+### Changed
+
+- The README covers the decode and encode contract and the tags limitation of `encode`.
+
+### Notes
+
+- `encode` refuses a module with tags, with `EncodeError::UnsupportedFeature("tags")`.

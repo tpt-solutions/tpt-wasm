@@ -9,14 +9,30 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The optimizing pipeline, `optimize`, with `OptimizationLevel::None`, `Fast`, and `Full`
-  (`f6c5a21`).
-- The optimization contract, the observable-behaviour rules every pass must keep, in the
-  `contract` module (`f6c5a21`).
-- Constant folding and propagation, control-flow simplification, dead-code elimination, local
-  and global value numbering, load/store optimization, bounds-check elimination, and
-  instruction scheduling in `Fast` (`f6c5a21`).
-- Register allocation in `Full`, scheduled last (`f6c5a21`).
-- The pipeline runs to a fixed point, with a backstop on the number of rounds (`f6c5a21`).
-- `COMPILER_VERSION`, which is part of the compilation cache key, and per-pass tests that
-  run each pass on its own (`7c44d0e`).
+- The optimization pipeline, with `OptimizationLevel` (`None`, `Fast`, and `Full`) and `optimize`,
+  which returns a new module and a report (`f6c5a21`).
+- The optimization contract, checked by `contract::verify_contract`, and the rule that a dead result
+  is not a dead instruction (`f6c5a21`).
+- `COMPILER_VERSION`, which is part of the compilation cache key, and tests of each pass on its own
+  (`7c44d0e`).
+- Host effects and host traps survive every backend, including the optimizer (`0bb3225`, `0822a1c`).
+- Checks of the CFG pass and of the constant-folding pass against the Lean model, on generated
+  functions (`6f42295`, `60e7ac2`).
+- Translation validation of nested programs against the Micro engine, and of loops, with fuel
+  (`784e8a4`, `8dded6d`), and a proof of the diamond shape (`e045fe5`).
+- `optimize_within`, with a per-module work budget (`6c2345b`).
+
+### Fixed
+
+- A merged block keeps the parameters another block reads (`53c35bc`).
+- The contract walk runs without host-stack recursion and merges blocks in linear time (`e412516`).
+
+### Changed
+
+- Under Miri, the generated programs are sampled down to a handful of cases (`395f7ab`,
+  `f8fa7c8`, `e677866`, `3eefe42`, `785b92d`, `cc8be5b`).
+
+### Notes
+
+- Passes never mutate their input, so a caller can compare the two modules.
+- A local is storage, not an SSA name, and instruction order is observable.

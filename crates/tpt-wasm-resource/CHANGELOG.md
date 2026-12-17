@@ -9,6 +9,11 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- `ResourceTable` with typed `insert`, `get`, `get_mut`, and `remove`, and `ResourceId`
-  opaque handles (`d1d0e56`).
-- `#![forbid(unsafe_code)]` (`8cf57d9`).
+- `ResourceId`, an opaque `u64` handle, and `ResourceTable`, which stores resources of any
+  `Send + Sync + 'static` type and retrieves them by type (`d1d0e56`).
+- `ResourceTable::insert`, `get`, `get_mut`, `remove`, `contains`, `len`, and `is_empty`.
+
+### Changed
+
+- Forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
+- The README states the handle rules: no pointers cross the boundary (`1a44794`).

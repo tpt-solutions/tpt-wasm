@@ -9,14 +9,13 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- Structural module representation: `Module`, `Function`, `LocalDecl`, `Import`, `ImportDesc`,
-  `Export`, `ExportDesc`, `Global`, `Table`, `Memory`, `Tag`, `ConstExpr`, and `CustomSection`
-  (`d1d0e56`).
-- Element and data segment representations with their modes: `Element`, `ElementMode`,
-  `ElementInit`, `DataSegment`, and `DataMode`. The element representation covers all eight
-  encodings of the binary format (`0932bfb`).
+- The structural `Module` and its parts: functions, imports, exports, tables, memories, globals,
+  elements, data segments, tags, constant expressions, and custom sections (`d1d0e56`).
+- All eight element-segment forms (`0932bfb`).
+- The data count section and passive data segments (`2ea6a32`).
+- `debug_line`: a parser for DWARF line tables with `LineTable::lookup`, which maps an address to a
+  source position (`d01d034`).
 
-### Notes
+### Changed
 
-- This is the structural view, not an execution form. It is produced by the decoder and
-  consumed by the validator.
+- The README describes the format's role between the decoder and the validator (`1a44794`).

@@ -9,15 +9,20 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The capability-oriented `Host`, with `grant`, `revoke`, `invoke`, and an effect log
-  (`d1d0e56`).
-- `ExecutionMode` with `HostDependent`, `Deterministic`, and `RecordReplay`, and the
-  `NetworkPolicy` that goes with each (`d1d0e56`).
-- Deterministic time (`VirtualClock`), seeded random (`DeterministicRng`), and a deterministic
-  scheduler (`DeterministicScheduler`) (`d1d0e56`).
-- A controlled in-memory filesystem (`ControlledFilesystem`) that is reachable only through a
-  grant (`d1d0e56`).
-- Record and replay of host effects, with `install_replay` (`d1d0e56`).
-- A stub `tpt_system_adapter` module, which reports that the integration is not available
-  (`48cb533`).
-- `#![forbid(unsafe_code)]` (`8cf57d9`).
+- The capability host: `Host`, with grants, revocation, `invoke`, and an effect log (`d1d0e56`).
+- Execution modes `HostDependent`, `Deterministic`, and `RecordReplay` (`d1d0e56`).
+- `VirtualClock`, `DeterministicRng` (seeded), and `DeterministicScheduler` (lowest priority first,
+  ties in the order scheduled) (`d1d0e56`).
+- `ControlledFilesystem`, an in-memory filesystem reachable only through a grant (`d1d0e56`).
+- `NetworkPolicy` (`Prohibited` by default), enforced by `check_network` (`d1d0e56`).
+- `WasiAdapter`, the binding facade that `tpt-wasm-wasi` wraps (`d1d0e56`).
+
+### Changed
+
+- The crate forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
+- The README describes the execution modes, the replay rules, and the network policy as the code
+  implements them (`1a44794`).
+
+### Notes
+
+- Host functions go through `Host::invoke`, which checks the grant before anything runs.

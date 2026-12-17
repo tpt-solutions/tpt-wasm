@@ -9,9 +9,20 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- Capability types: `CapabilityId`, `Operation`, `Permission`, `Permissions`,
-  `CapabilityDescriptor`, `CapabilityGrant`, and `Effect` (`d1d0e56`).
-- The `CapabilitySet` checks: a capability must be registered before it can be granted, and
-  an operation is authorized against both its descriptor and its grant (`d1d0e56`).
-- The `Capability` trait, which a host implements for each capability (`d1d0e56`).
-- `#![forbid(unsafe_code)]` (`8cf57d9`).
+- Capability identifiers, operations, and permissions: `CapabilityId`, `Operation` (with
+  `Operation::read`, `write`, and `execute`), `Permission`, and `Permissions` (`d1d0e56`).
+- `CapabilityDescriptor`, `CapabilityGrant`, and the `Capability` trait (`d1d0e56`).
+- `CapabilitySet` with `register`, `grant`, `revoke`, `has`, `descriptor`, and `authorize`, which
+  refuses duplicate registrations, unknown capabilities, unknown operations, and denied
+  permissions (`d1d0e56`).
+- `Effect`, the record of an operation's observable effect, with `Effect::for_operation`.
+- `CapabilityError` and `HostError` describing each refusal.
+
+### Changed
+
+- The crate forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
+- The README describes the grant model and the check order (`1a44794`).
+
+### Notes
+
+- Grants are explicit. There is no default grant and no wildcard.

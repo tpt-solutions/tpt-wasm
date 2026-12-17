@@ -9,8 +9,18 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- The executable abstract-machine model: `Configuration`, `Store`, frames, control state,
-  `Instruction`, `Transition`, and `step` (`d1d0e56`).
-- The MVP memory instruction set in the model, with the machine-checked Lean 4 model it
-  corresponds to (`722f2d4`).
-- `check_invariants`, which checks the state invariants at run time.
+- The executable abstract-machine model: `Configuration`, `Store`, frames, control frames, and the
+  `step` transition (`d1d0e56`).
+- The memory instruction set, modelled, with the machine-checked Lean 4 development in `formal/`
+  (`722f2d4`).
+- Stack operations (`push_value`, `pop_value`, the typed pops, and control and frame operations) and
+  `check_invariants` (`d1d0e56`).
+
+### Changed
+
+- The README states the model's role: a verification artifact that is checked against the other
+  implementations by `tpt-wasm-verify`, not a runtime (`1a44794`).
+
+### Notes
+
+- The model does not depend on the Micro interpreter or on compiler internals, by design.

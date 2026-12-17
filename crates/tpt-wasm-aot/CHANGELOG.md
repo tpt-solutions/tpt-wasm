@@ -9,9 +9,25 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- Crate scaffold (`48cb533`).
+- Portable function artifacts: a checksummed, versioned container for the machine code the JIT
+  generates, with `compile_artifact`, `Artifact::to_bytes`, `Artifact::from_bytes`, and
+  `Artifact::load` (`28ca30f`).
+- Module artifacts, built from an already-compiled module with `compile_module_artifact` and
+  `ModuleArtifact` (`9cf1868`). They carry the call-depth limit, the indirect-call table, globals,
+  and memory growth (`cd3e53b`).
+- Sealing: artifacts can be authenticated with HMAC-SHA256 under a key of at least 32 bytes,
+  through the `seal` module (`8456762`).
+- Target names that record the host, including the `+sse4.1` suffix on x86-64.
+
+### Changed
+
+- Module artifact format version 5 stores several results per function (`19f8ec5`).
+
+### Fixed
+
+- Module artifacts keep globals, memory growth, and imports across a round trip (`d44457d`).
 
 ### Notes
 
-- Not implemented. The AOT compiler is scheduled for milestone M8 and depends on native code
-  generation.
+- The FNV-1a checksum detects corruption; it does not authenticate. Use sealing for that.
+- Artifacts are target-specific. Loading one generated for another target is refused.

@@ -9,12 +9,22 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- Validation pass over `Module`, with `validate`, `Validator`, `ValidatedModule`,
+- Validation of a decoded `Module`, with `validate`, `Validator`, `ValidatedModule`,
   `ValidationCertificate`, and `ValidationError` (`d1d0e56`).
-- Validation of reference types and reference instructions (`74bc07f`).
+- Structured control flow, memory, globals, calls, and tables (`b3216ac`), and reference
+  instructions (`74bc07f`).
+- Element segments in all their forms (`0932bfb`), passive data segments and the data count
+  section (`2ea6a32`), and bulk memory instructions (`19f6ed5`).
+- Table instructions and typed references (`d0d33e0`, `aefc6b3`), externref tables and segments
+  (`e165275`), and several tables (`f20f7c3`).
+- Extended constant expressions (`4770329`).
+- Spectest memory and globals, with `global.get` allowed in constant expressions (`eab5fdc`).
 
 ### Fixed
 
-- A `br_if` typing bug found by the generated-program sweep (`6a031c8`).
-- Validation bugs found by the core control-flow and numeric-op spec suite (`52d82a5`).
-- Element-segment validation gaps closed by reading all eight encodings (`0932bfb`).
+- Core-suite validation bugs, found by the control-flow and numeric suite (`52d82a5`).
+- A `ref.func` must name a declared function, and memory indices are checked (`d083783`).
+
+### Notes
+
+- Validation performs no decoding and does not execute the module.

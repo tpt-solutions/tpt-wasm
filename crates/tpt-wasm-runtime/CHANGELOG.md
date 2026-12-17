@@ -9,30 +9,47 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- `Engine`, `Config`, `Features`, `Instance`, `Linker`, `Store`, `RuntimeError`, and
-  `StoreError`, forming the MVP execution boundary (`d1d0e56`).
-- `EngineMode::Baseline`, which runs through the IR and the baseline compiler (`c56fc3e`).
-- Table and global imports on both the Micro and baseline backends (`0481815`).
-- Linking of instances through the `register` directive (`f15df05`).
-- A memory shared across instances on the baseline backend (`5c64681`) and shared globals
-  (`fce8067`).
-- An instruction budget enforced on the baseline backend as well as the Micro engine
-  (`afb7cc5`).
-- `EngineMode::Optimizing`, which runs the optimization passes before the baseline (`f6c5a21`).
-- A compilation cache with `CompilationCache`, `CompilationKey`, and `CacheStats`, keyed by a
-  module digest, the engine mode, and the feature set (`4e8ce90`).
-- Execution provenance: a recorded run can be reproduced and checked against the same engine
-  configuration. Records are hashed with SHA-256 (`4e8ce90`).
-- Debug sessions on the Micro engine, with breakpoints by function and program counter, and
-  frame inspection through `DebugSession`, `StopReason`, and `FrameInfo` (`eeee246`).
-
-### Fixed
-
-- Two import bugs found by linking instances through the `register` directive (`f15df05`).
-- Shared-state bugs in the baseline found by the core spec suite (`c774db8`, `609de6a`,
-  `fce8067`).
+- The engine modes: `Micro`, `Baseline`, `Optimizing`, and `Jit`, with the native tier behind the
+  default `jit` feature (`d1d0e56`, `f6c5a21`, `2119813`).
+- `Engine`, `Linker`, `Instance`, and `Store`, with `instantiate_bytes`, `instantiate_file`,
+  `instantiate`, `instantiate_validated`, and `instantiate_bytes_with_linker` (`d1d0e56`).
+- `Features`, with switches for the proposals the engine supports (`d1d0e56`).
+- Host functions through the `HostFunction` trait, and calls back into the caller from an
+  interpreter host function (`d1ef051`).
+- `MemoryView`, which reads and writes an instance's memory (`4befc6e`).
+- Table instructions and element segments on every mode (`d0d33e0`, `e165275`, `f20f7c3`), bulk
+  memory on the interpreter (`19f6ed5`), and extended constant expressions (`4770329`).
+- Several tables, externref tables, and table instructions on the baseline (`e573fc5`, `6683fbc`,
+  `63f1cc9`).
+- Cross-instance calls, deferred element offsets, and host function references on the baseline
+  (`2119813`, `b075ac6`).
+- Modules with more than one memory on the compiled engines (`808f5e3`).
+- Spectest memory and globals for the suite (`eab5fdc`, `1320aa1`).
+- A compilation cache (`CompilationCache`, `CacheStats`) keyed by module digest, mode, and features.
+- Debug sessions on the Micro engine (`DebugSession`, `StopReason`, `FrameInfo`), with breakpoints,
+  stepping, and frame inspection.
+- Source locations from DWARF line tables, using the code-section address base (`a17e829`).
+- Execution provenance with `Reproduction` and `ExecutionArtifact`.
+- A native code cache, optionally sealed under an embedder key (`7d4d640`), with
+  `default_native_cache_dir`.
+- A wall-clock deadline for one call, enforced by the Micro interpreter (`462811d`).
+- Work budgets for verification and optimization, `max_verification_work` and
+  `max_optimization_work` (`33ae36a`, `3b720b4`), and a host-stack check in `Engine::new`
+  (`3b720b4`).
 
 ### Changed
 
-- `Config::deterministic` is on by default, so execution uses deterministic time and
-  randomness unless it is turned off.
+- Refusal messages are owned strings, so they do not leak (`a50d65e`).
+- A registry of baseline copies is freed with its engine (`a1a7d8d`).
+
+### Fixed
+
+- A 100,000-level nesting test is gated under Miri (`04a1fa8`).
+- Baseline traps match the interpreter and the spec suite (`2ea6a32`).
+
+### Notes
+
+- The default configuration is deterministic (`Config::deterministic`).
+- The native tier is off for an instance with a step limit, profiling, or debugging.
+- `unsafe` code appears in `native_cache/windows.rs`, the Windows ACL checks, and in the `jit`
+  dependency.
