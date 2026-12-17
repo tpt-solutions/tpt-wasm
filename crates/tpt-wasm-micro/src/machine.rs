@@ -121,6 +121,8 @@ fn build_control_targets(instrs: &[crate::instr::Instr]) -> Vec<ControlTarget> {
 pub struct ControlFrame {
     pub kind: ControlKind,
     pub block_type_arity: usize,
+    /// How many values the block takes from the stack on entry. A branch to a loop carries these.
+    pub param_arity: usize,
     pub stack_height: usize,
     pub pc_else: Option<usize>,
     pub pc_end: usize,
@@ -477,12 +479,31 @@ fn end_control(machine: &mut Machine) -> Step {
     }
 }
 
-fn block_arity(block_type: &crate::instr::BlockType) -> usize {
-    match block_type {
-        crate::instr::BlockType::Empty => 0,
-        crate::instr::BlockType::Value(_) => 1,
-        crate::instr::BlockType::FunctionType(_) => 0,
-    }
+/// The stack shape a block opens on: how many values it takes from the stack, how many it leaves,
+/// and the height its frame starts at, which is below the parameters it owns.
+fn block_shape(
+    machine: &Machine,
+    block_type: &crate::instr::BlockType,
+) -> Result<(usize, usize, usize), Step> {
+    let (params, results) = match block_type {
+        crate::instr::BlockType::Empty => (0, 0),
+        crate::instr::BlockType::Value(_) => (0, 1),
+        crate::instr::BlockType::FunctionType(index) => {
+            let function_type = machine
+                .frames
+                .last()
+                .and_then(|frame| machine.store.instance(frame.instance_idx).ok())
+                .and_then(|instance| instance.module_types.get(*index as usize))
+                .ok_or_else(|| Step::Trap(Trap::HostFailure("unknown block type".into())))?;
+            (function_type.params.0.len(), function_type.results.0.len())
+        }
+    };
+    let base = machine
+        .operand_stack
+        .len()
+        .checked_sub(params)
+        .ok_or_else(|| Step::Trap(Trap::HostFailure("block parameters underflow".into())))?;
+    Ok((params, results, base))
 }
 
 fn enter_block(
@@ -502,10 +523,15 @@ fn enter_block(
     else {
         return Step::Trap(Trap::HostFailure("missing control target".into()));
     };
+    let shape = match block_shape(machine, &block_type) {
+        Ok(shape) => shape,
+        Err(step) => return step,
+    };
     machine.control_stack.push(ControlFrame {
         kind,
-        block_type_arity: block_arity(&block_type),
-        stack_height: machine.operand_stack.len(),
+        block_type_arity: shape.1,
+        param_arity: shape.0,
+        stack_height: shape.2,
         pc_else: target.else_pc,
         pc_end: target.end_pc,
         pc_start: start,
@@ -548,10 +574,15 @@ fn enter_try_table(
             with_exnref: catch.with_exnref,
         });
     }
+    let shape = match block_shape(machine, &block_type) {
+        Ok(shape) => shape,
+        Err(step) => return step,
+    };
     machine.control_stack.push(ControlFrame {
         kind: ControlKind::TryTable,
-        block_type_arity: block_arity(&block_type),
-        stack_height: machine.operand_stack.len(),
+        block_type_arity: shape.1,
+        param_arity: shape.0,
+        stack_height: shape.2,
         pc_else: target.else_pc,
         pc_end: target.end_pc,
         pc_start: start,
@@ -686,11 +717,16 @@ fn enter_if(machine: &mut Machine, block_type: crate::instr::BlockType) -> Step 
     else {
         return Step::Trap(Trap::HostFailure("missing if target".into()));
     };
+    let shape = match block_shape(machine, &block_type) {
+        Ok(shape) => shape,
+        Err(step) => return step,
+    };
     if condition != 0 {
         machine.control_stack.push(ControlFrame {
             kind: ControlKind::If,
-            block_type_arity: block_arity(&block_type),
-            stack_height: machine.operand_stack.len(),
+            block_type_arity: shape.1,
+            param_arity: shape.0,
+            stack_height: shape.2,
             pc_else: target.else_pc,
             pc_end: target.end_pc,
             pc_start: start,
@@ -699,8 +735,9 @@ fn enter_if(machine: &mut Machine, block_type: crate::instr::BlockType) -> Step 
     } else if target.else_pc.is_some() {
         machine.control_stack.push(ControlFrame {
             kind: ControlKind::If,
-            block_type_arity: block_arity(&block_type),
-            stack_height: machine.operand_stack.len(),
+            block_type_arity: shape.1,
+            param_arity: shape.0,
+            stack_height: shape.2,
             pc_else: target.else_pc,
             pc_end: target.end_pc,
             pc_start: start,
@@ -745,13 +782,10 @@ fn branch(machine: &mut Machine, depth: u32) -> Step {
     if control.kind == ControlKind::Function {
         return return_frame(machine);
     }
-    // A branch to a loop re-enters at its *start*, so it carries the loop's
-    // parameter arity, not its result arity. The current block-type
-    // representation has no independent param list, so that arity is always
-    // zero; a branch to a block or `if` carries its result arity instead,
-    // since that branch targets the construct's *end*.
+    // A branch to a loop re-enters at its *start*, so it carries the loop's parameters. A branch
+    // to a block or `if` carries its results, since that branch targets the construct's *end*.
     let arity = if control.kind == ControlKind::Loop {
-        0
+        control.param_arity
     } else {
         control.block_type_arity
     };
@@ -2492,6 +2526,7 @@ impl Machine {
         self.control_stack.push(ControlFrame {
             kind: ControlKind::Function,
             block_type_arity: frame.return_arity,
+            param_arity: 0,
             stack_height: self.operand_stack.len(),
             pc_else: None,
             pc_end: function_end,
@@ -3371,5 +3406,35 @@ mod tests {
         let store = store_with_tags(&[]);
         let instrs = vec![Instr::RefNull(RefType::ExnRef), Instr::ThrowRef, Instr::End];
         assert_eq!(run_frame(store, instrs, 0), Step::Trap(Trap::NullReference));
+    }
+
+    #[test]
+    fn a_block_takes_its_parameters_from_the_stack_and_leaves_its_results() {
+        // `(block (type (i32) -> (i32)) (i32.add (i32.const 1)))` applied to 3 gives 4.
+        let mut store = Store::default();
+        store
+            .add_instance(Instance {
+                module_types: vec![function_type(vec![ValueType::I32], vec![ValueType::I32])],
+                tag_addrs: Vec::new(),
+                func_addrs: Vec::new(),
+                table_addrs: Vec::new(),
+                memory_addrs: Vec::new(),
+                global_addrs: Vec::new(),
+                data_addrs: Vec::new(),
+                elem_addrs: Vec::new(),
+            })
+            .unwrap();
+        let instrs = vec![
+            Instr::I32Const(3),
+            Instr::Block(BlockType::FunctionType(0)),
+            Instr::I32Const(1),
+            Instr::I32Add,
+            Instr::End,
+            Instr::End,
+        ];
+        assert_eq!(
+            run_frame(store, instrs, 1),
+            Step::Return(vec![Value::I32(4)])
+        );
     }
 }

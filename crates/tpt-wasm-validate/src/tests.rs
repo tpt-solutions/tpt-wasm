@@ -502,3 +502,36 @@ fn exporting_a_tag_index_that_does_not_exist_is_rejected() {
     };
     assert_eq!(validate(module), Err(ValidationError::UnknownTag(0)));
 }
+
+/// A module whose function type 0 is `() -> i32` and whose type 1 is `(i32) -> i32`, so a block can
+/// name type 1 as its type index.
+fn module_with_block_types(body: Vec<u8>) -> Module {
+    Module {
+        types: vec![
+            function_type(Vec::new(), vec![ValueType::I32]),
+            function_type(vec![ValueType::I32], vec![ValueType::I32]),
+        ],
+        functions: vec![function(body)],
+        ..Module::default()
+    }
+}
+
+#[test]
+fn a_block_type_index_takes_its_parameters_and_leaves_its_results() {
+    // `i32.const 3; block (type 1) i32.const 1; i32.add end end`
+    let body = vec![0x41, 0x03, 0x02, 0x01, 0x41, 0x01, 0x6a, 0x0b, 0x0b];
+    assert!(validate(module_with_block_types(body)).is_ok());
+}
+
+#[test]
+fn a_block_type_index_whose_parameter_is_missing_is_rejected() {
+    // `block (type 1) end` with nothing on the stack for its i32 parameter.
+    let body = vec![0x02, 0x01, 0x0b, 0x41, 0x01, 0x0b];
+    assert!(validate(module_with_block_types(body)).is_err());
+}
+
+#[test]
+fn a_block_type_index_past_the_type_section_is_rejected() {
+    let body = vec![0x02, 0x05, 0x0b, 0x0b];
+    assert!(validate(module_with_block_types(body)).is_err());
+}

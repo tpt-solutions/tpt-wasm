@@ -23,6 +23,8 @@ pub(crate) struct ControlFrame {
     pub kind: ControlKind,
     pub label_types: Vec<ValueType>,
     pub end_types: Vec<ValueType>,
+    /// The types the block takes from the stack on entry. An `else` takes them again.
+    pub param_types: Vec<ValueType>,
     pub stack_height: usize,
     pub unreachable: bool,
     pub saw_else: bool,
@@ -34,6 +36,7 @@ impl ControlFrame {
             kind: ControlKind::Function,
             label_types: results.clone(),
             end_types: results,
+            param_types: Vec::new(),
             stack_height: 0,
             unreachable: false,
             saw_else: false,
@@ -53,6 +56,11 @@ impl<'a> Reader<'a> {
 
     pub fn remaining(&self) -> usize {
         self.bytes.len().saturating_sub(self.position)
+    }
+
+    /// The next byte, without consuming it.
+    pub fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.position).copied()
     }
 
     pub fn byte(&mut self) -> Result<u8, ValidationError> {
@@ -258,6 +266,39 @@ fn block_type(reader: &mut Reader<'_>) -> Result<Vec<ValueType>, ValidationError
     }
 }
 
+/// A block's signature: the types it takes from the stack and the types it leaves on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BlockSignature {
+    pub params: Vec<ValueType>,
+    pub results: Vec<ValueType>,
+}
+
+/// Read a block type. It is either a single result type, or a type index (a non-negative s33) that
+/// names a function type with its parameters and results.
+fn block_signature(
+    reader: &mut Reader<'_>,
+    module: &ModuleContext,
+) -> Result<BlockSignature, ValidationError> {
+    match reader.peek() {
+        Some(0x40 | 0x7f | 0x7e | 0x7d | 0x7c | 0x70 | 0x6f | 0x69) => Ok(BlockSignature {
+            params: Vec::new(),
+            results: block_type(reader)?,
+        }),
+        _ => {
+            let index =
+                u32::try_from(reader.i64()?).map_err(|_| ValidationError::InvalidBlockType)?;
+            let function_type = module
+                .types
+                .get(index as usize)
+                .ok_or(ValidationError::UnknownType(index))?;
+            Ok(BlockSignature {
+                params: function_type.params.0.clone(),
+                results: function_type.results.0.clone(),
+            })
+        }
+    }
+}
+
 fn label_types(controls: &[ControlFrame], depth: u32) -> Result<Vec<ValueType>, ValidationError> {
     let index = controls
         .len()
@@ -300,26 +341,36 @@ fn end_control(
     Ok(())
 }
 
-fn enter_control(
-    stack: &mut [Option<ValueType>],
+/// Enter a block: its parameters are taken off the enclosing frame, the new frame starts above them,
+/// and they are pushed again as the block's first operands.
+fn enter_block_control(
+    stack: &mut Vec<Option<ValueType>>,
     controls: &mut Vec<ControlFrame>,
     kind: ControlKind,
-    end_types: Vec<ValueType>,
-) {
+    signature: BlockSignature,
+) -> Result<(), ValidationError> {
+    pop_values(stack, controls, &signature.params)?;
     let height = stack.len();
+    // A loop's label is its start, so a branch to it carries the parameters; any other label
+    // carries the results.
     let label_types = if kind == ControlKind::Loop {
-        Vec::new()
+        signature.params.clone()
     } else {
-        end_types.clone()
+        signature.results.clone()
     };
     controls.push(ControlFrame {
         kind,
         label_types,
-        end_types,
+        end_types: signature.results,
+        param_types: signature.params.clone(),
         stack_height: height,
         unreachable: false,
         saw_else: false,
     });
+    for value in signature.params {
+        push_value(stack, value);
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_function(
@@ -475,22 +526,23 @@ fn control_instruction(
     reader: &mut Reader<'_>,
     stack: &mut Vec<Option<ValueType>>,
     controls: &mut Vec<ControlFrame>,
+    module: &ModuleContext,
 ) -> Result<(), ValidationError> {
     match opcode {
         0x00 => set_unreachable(stack, controls),
         0x01 => {}
         0x02 => {
-            let end_types = block_type(reader)?;
-            enter_control(stack, controls, ControlKind::Block, end_types);
+            let signature = block_signature(reader, module)?;
+            enter_block_control(stack, controls, ControlKind::Block, signature)?;
         }
         0x03 => {
-            let end_types = block_type(reader)?;
-            enter_control(stack, controls, ControlKind::Loop, end_types);
+            let signature = block_signature(reader, module)?;
+            enter_block_control(stack, controls, ControlKind::Loop, signature)?;
         }
         0x04 => {
             pop_value(stack, controls, Some(ValueType::I32))?;
-            let end_types = block_type(reader)?;
-            enter_control(stack, controls, ControlKind::If, end_types);
+            let signature = block_signature(reader, module)?;
+            enter_block_control(stack, controls, ControlKind::If, signature)?;
         }
         0x05 => {
             let frame = controls
@@ -500,6 +552,7 @@ fn control_instruction(
                 return Err(ValidationError::InvalidBody("invalid else".into()));
             }
             let end_types = frame.end_types.clone();
+            let param_types = frame.param_types.clone();
             let height = frame.stack_height;
             pop_values(stack, controls, &end_types)?;
             if stack.len() != height {
@@ -508,6 +561,10 @@ fn control_instruction(
                 ));
             }
             stack.truncate(height);
+            // The else branch starts from the same parameters the then branch did.
+            for value in param_types {
+                push_value(stack, value);
+            }
             let frame = controls.last_mut().expect("if frame exists");
             frame.saw_else = true;
             frame.unreachable = false;
@@ -516,9 +573,13 @@ fn control_instruction(
             let frame = controls.last().ok_or(ValidationError::InvalidBody(
                 "end outside a control frame".into(),
             ))?;
-            if frame.kind == ControlKind::If && !frame.saw_else && !frame.end_types.is_empty() {
+            // Without an else, the false branch passes the parameters through, so they must be the results.
+            if frame.kind == ControlKind::If
+                && !frame.saw_else
+                && frame.end_types != frame.param_types
+            {
                 return Err(ValidationError::InvalidBody(
-                    "if without else must not produce values".into(),
+                    "if without else must pass its parameters through as its results".into(),
                 ));
             }
             end_control(stack, controls)?;
@@ -603,7 +664,7 @@ fn exception_instruction(
             set_unreachable(stack, controls);
         }
         0x1f => {
-            let end_types = block_type(reader)?;
+            let signature = block_signature(reader, module)?;
             let count = reader.u32()?;
             if count as usize > reader.remaining() {
                 return Err(ValidationError::InvalidBody(
@@ -632,7 +693,7 @@ fn exception_instruction(
                     return Err(ValidationError::InvalidBranchTypes);
                 }
             }
-            enter_control(stack, controls, ControlKind::TryTable, end_types);
+            enter_block_control(stack, controls, ControlKind::TryTable, signature)?;
         }
         _ => return Err(ValidationError::InvalidInstruction(opcode)),
     }
@@ -1061,7 +1122,7 @@ pub(crate) fn validate_instruction(
         0x00..=0x0f if matches!(opcode, 0x08 | 0x0a) => {
             exception_instruction(opcode, reader, stack, controls, module)
         }
-        0x00..=0x0f => control_instruction(opcode, reader, stack, controls),
+        0x00..=0x0f => control_instruction(opcode, reader, stack, controls, module),
         0x1f => exception_instruction(opcode, reader, stack, controls, module),
         0x10 | 0x11 => call_instruction(opcode, reader, stack, controls, module),
         0x1a | 0x1b | 0x20..=0x24 => {

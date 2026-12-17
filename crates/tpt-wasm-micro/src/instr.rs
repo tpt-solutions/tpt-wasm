@@ -365,6 +365,13 @@ impl<'a> BodyReader<'a> {
         Ok(value)
     }
 
+    fn peek(&self) -> Result<u8, InstrDecodeError> {
+        self.bytes
+            .get(self.position)
+            .copied()
+            .ok_or(InstrDecodeError::UnexpectedEof)
+    }
+
     fn take(&mut self, length: usize) -> Result<&'a [u8], InstrDecodeError> {
         let end = self
             .position
@@ -544,6 +551,14 @@ fn decode_instruction(reader: &mut BodyReader<'_>) -> Result<Instr, InstrDecodeE
 }
 
 fn decode_block_type(reader: &mut BodyReader<'_>) -> Result<BlockType, InstrDecodeError> {
+    // Anything other than a single-byte block type is a type index, a non-negative s33.
+    if !matches!(
+        reader.peek()?,
+        0x40 | 0x7f | 0x7e | 0x7d | 0x7c | 0x70 | 0x6f | 0x69
+    ) {
+        let index = u32::try_from(reader.i64()?).map_err(|_| InstrDecodeError::InvalidBlockType)?;
+        return Ok(BlockType::FunctionType(index));
+    }
     match reader.byte()? {
         0x40 => Ok(BlockType::Empty),
         0x7f => Ok(BlockType::Value(ValueType::I32)),
