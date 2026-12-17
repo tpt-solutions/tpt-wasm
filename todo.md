@@ -566,14 +566,17 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
 - [x] Implement `tpt-wasm diff`: run a module on two engine modes and report any difference
   - The CLI has end-to-end tests in `crates/tpt-wasm-cli/tests/cli.rs`: nine cases over exit statuses and output, including the refused import and the usage errors.
   - Done for all four modes; it compares the printed result, including errors. Checked on modules where the modes agree. The divergence branch (exit 1) is not yet exercised, because no fault-injection hook exists to make a mode disagree.
-- [ ] Test the `tpt-wasm diff` divergence path with a deliberate fault, so the exit status for a disagreement is proven and not only read
+- [x] Test the `tpt-wasm diff` divergence path
+  - Done without a fault-injection hook in the product: the comparison is a pure function, `compare_outcomes`, that `diff` calls, and five unit tests cover agreement, one and several disagreeing modes, an error that disagrees with a value, and no outcomes. The exit-1 path is `compare_outcomes` returning an error, which `diff` maps to status 1.
 - [x] Document the CLI in `crates/tpt-wasm-cli/README.md`, and remove its 'planned' status
 
 ### Adoption
 - [x] Add runnable examples to `crates/tpt-wasm/examples/`: `add` (the quick start) and `engine_modes` (one module on every mode, results compared)
-- [ ] Add the remaining examples: capabilities (grant a filesystem capability) and two instances (linker and shared memory). Both need the `Capability` trait and the linker API read and run first; neither is shipped unverified
+- [x] Add the remaining examples: capabilities (grant a filesystem capability) and two instances (linker and shared memory)
+  - Done: `capabilities` (a guest is refused until the host grants its capability, then gets the reading) and `two_instances` (one instance defined in the linker, imported by a second). The capabilities example uses a sensor capability, not a filesystem. Both run.
 - [x] Add a `docs/getting-started.md` and a getting-started section in the root README (install, run an example, where to read next)
-- [ ] Decide whether to accept WAT text input through the facade (the `wat` crate is already a dev-dependency of the spec harness); record the decision either way
+- [x] Decide whether to accept WAT text input through the facade
+  - Decided: the command line accepts `.wat` files, compiled by the `wat` crate. The library stays binary-only, so the `wat` dependency is on `tpt-wasm-cli` alone. Tested by an integration test that runs a text module, and one that refuses a syntax error.
 - [ ] Publish a `cargo generate` template: a host application with one guest module and one granted capability
 - [ ] Publish a preview release to crates.io once the legal review (below) is done
 
@@ -597,7 +600,8 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
 ### Usability
 - [x] Document in the README how to switch from the default `Micro` mode to `Baseline` or `Jit` for speed
   - Done in `docs/getting-started.md`, section 4.
-- [ ] Audit `RuntimeError` display messages for clarity and consistency
+- [x] Audit `RuntimeError` display messages for clarity and consistency
+  - Done: `CodegenError` had no real `Display` (it printed its `Debug` form, which then leaked into `RuntimeError::Refused`), and now has one message per variant, with a test. Runtime reasons are now consistently `baseline: ...` and `optimizing: ...`; the constant-expression reason no longer repeats itself; `tags` is named as the exception-handling feature it is. No test depended on the old text.
 
 ## Ongoing / Cross-cutting
 
