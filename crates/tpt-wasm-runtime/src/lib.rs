@@ -2385,6 +2385,15 @@ impl Instance {
             return self.call_compiled_import(address, args);
         }
         let index = self.baseline_index(name)?;
+        // Check the arguments as the interpreter does, so a wrong call is reported the same way in
+        // every mode. Without this the compiled code reports its own arity error instead.
+        let declared = self
+            .baseline
+            .as_ref()
+            .and_then(|module| module.function_type(index).cloned());
+        if let Some(function_type) = declared {
+            check_arguments(&function_type, &args)?;
+        }
         self.last_call_profile.clear();
         self.last_call_host_calls.clear();
         self.last_call_host_trace.clear();
@@ -4228,6 +4237,27 @@ mod tests {
                 micro.call("run", args).unwrap(),
                 "argument {argument}"
             );
+        }
+    }
+
+    #[test]
+    fn a_wrong_argument_count_is_reported_the_same_way_in_baseline_and_micro() {
+        // `run` takes one i32. Calling it with none, or with two, must fail with the
+        // interpreter's error in every mode, not the compiled code's own arity error.
+        let module = baseline_module();
+        let mut baseline = Engine::new(baseline_config())
+            .unwrap()
+            .instantiate(module.clone())
+            .unwrap();
+        let mut micro = Engine::new(Config::default())
+            .unwrap()
+            .instantiate(module)
+            .unwrap();
+        for args in [vec![], vec![Value::I32(1), Value::I32(2)]] {
+            let expected = micro.call("run", args.clone()).unwrap_err().to_string();
+            let actual = baseline.call("run", args).unwrap_err().to_string();
+            assert_eq!(actual, expected);
+            assert!(!actual.contains("arity"), "{actual}");
         }
     }
 
