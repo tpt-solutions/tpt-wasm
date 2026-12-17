@@ -4,7 +4,8 @@ The command-line interface for [TPT-Wasm](https://github.com/tpt-solutions/tpt-w
 builds a binary named `tpt-wasm`.
 
 > **Status: early.** The binary currently prints its version. The subcommands below are
-> planned and are not yet implemented.
+> planned for milestone M3 and are not yet implemented; the source carries a `TODO(M3)` marker
+> where they will go.
 
 ## Planned subcommands
 

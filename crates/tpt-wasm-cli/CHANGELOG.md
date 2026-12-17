@@ -9,8 +9,10 @@ changes can appear in any `0.x` release.
 
 ### Added
 
-- Crate scaffold. The `tpt-wasm` binary prints its version (`48cb533`).
+- The `tpt-wasm` binary. It prints its version (`48cb533`).
 
-### Planned
+### Notes
 
-- `run`, `validate`, `inspect`, and `diff` subcommands.
+- The subcommands `run`, `validate`, `inspect`, and `diff` are planned for milestone M3. The source
+  carries a `TODO(M3)` marker where they will go, and no subcommand is implemented yet.
+- The crate is part of the workspace and is not published.
