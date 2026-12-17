@@ -73,7 +73,59 @@ pub enum CodegenError {
 
 impl fmt::Display for CodegenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::UnsupportedBlockCount { actual } => {
+                write!(
+                    f,
+                    "the function has {actual} blocks, more than the backend can index"
+                )
+            }
+            Self::MissingEntryBlock => write!(f, "the function has no entry block"),
+            Self::DuplicateBlock(block) => write!(f, "block {} is defined twice", block.0),
+            Self::UnknownBlock(block) => write!(f, "block {} is not defined", block.0),
+            Self::BranchArity {
+                target,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "a branch to block {} passes {actual} values, but the block takes {expected}",
+                target.0
+            ),
+            Self::DuplicateValue(value) => write!(f, "value {} is defined twice", value.0),
+            Self::UnknownValue(value) => write!(f, "value {} is not defined", value.0),
+            Self::TypeMismatch {
+                value,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "value {} has type {actual:?}, but {expected:?} is expected",
+                value.0
+            ),
+            Self::UnsupportedInstruction(name) => {
+                write!(f, "the instruction {name} is not supported by this backend")
+            }
+            Self::UnsupportedTerminator(name) => {
+                write!(
+                    f,
+                    "the block terminator {name} is not supported by this backend"
+                )
+            }
+            Self::UnsupportedMemory(reason) => {
+                write!(f, "the memory cannot be represented: {reason}")
+            }
+            Self::DataSegmentOutOfBounds => {
+                write!(f, "a data segment does not fit in its memory")
+            }
+            Self::ElementSegmentOutOfBounds => {
+                write!(f, "an element segment does not fit in its table")
+            }
+            Self::FunctionAddressMismatch { expected, actual } => write!(
+                f,
+                "{actual} function addresses were bound, but the module defines {expected}"
+            ),
+        }
     }
 }
 
@@ -8446,5 +8498,40 @@ mod tests {
             generated_program(99).functions[0].body,
             generated_program(100).functions[0].body
         );
+    }
+}
+
+#[cfg(test)]
+mod error_message_tests {
+    use super::*;
+
+    #[test]
+    fn codegen_errors_read_as_sentences_not_as_debug_output() {
+        assert_eq!(
+            CodegenError::MissingEntryBlock.to_string(),
+            "the function has no entry block"
+        );
+        assert_eq!(
+            CodegenError::DuplicateBlock(BlockId(3)).to_string(),
+            "block 3 is defined twice"
+        );
+        assert_eq!(
+            CodegenError::BranchArity {
+                target: BlockId(1),
+                expected: 2,
+                actual: 0,
+            }
+            .to_string(),
+            "a branch to block 1 passes 0 values, but the block takes 2"
+        );
+        for error in [
+            CodegenError::UnknownValue(ValueId(9)),
+            CodegenError::UnsupportedInstruction("call_indirect"),
+            CodegenError::DataSegmentOutOfBounds,
+        ] {
+            let text = error.to_string();
+            assert!(!text.contains("CodegenError"), "{text}");
+            assert!(!text.contains('{'), "{text}");
+        }
     }
 }

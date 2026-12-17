@@ -60,7 +60,7 @@ pub fn compile(
                 format!("verification: {error}")
             }
         };
-        RuntimeError::Refused(format!("optimizing {reason}"))
+        RuntimeError::Refused(format!("optimizing: {reason}"))
     })?;
 
     let level = level_for(config);

@@ -990,7 +990,11 @@ fn const_value(
             .and_then(|address| store.global(*address).ok())
             .map(|global| global.value.clone())
     })
-    .map_err(|_| RuntimeError::InvalidConstantExpression("unsupported constant expression"))
+    .map_err(|_| {
+        RuntimeError::InvalidConstantExpression(
+            "an instruction that is not allowed in a constant expression",
+        )
+    })
 }
 
 /// A constant expression that is `ref.null` or `ref.func`. Those need the module's function addresses, so
@@ -1050,7 +1054,9 @@ fn export_address(
         ExportDesc::Table(index) => instance.table_addrs.get(index as usize).copied(),
         ExportDesc::Memory(index) => instance.memory_addrs.get(index as usize).copied(),
         ExportDesc::Global(index) => instance.global_addrs.get(index as usize).copied(),
-        ExportDesc::Tag(_) => return Err(RuntimeError::UnsupportedFeature("tags")),
+        ExportDesc::Tag(_) => {
+            return Err(RuntimeError::UnsupportedFeature("exception-handling tags"))
+        }
     };
     result.ok_or(RuntimeError::Store(StoreError::UnknownInstance(
         instance_index,
@@ -1211,7 +1217,7 @@ fn compile_ir(
                 }
             };
             // `String` for every caller.
-            RuntimeError::Refused(format!("baseline {reason}"))
+            RuntimeError::Refused(format!("baseline: {reason}"))
         })?;
 
     let ir = match optimizing::compile(validated, config)? {
@@ -1243,7 +1249,7 @@ fn codegen_error(error: tpt_wasm_codegen::CodegenError) -> RuntimeError {
         tpt_wasm_codegen::CodegenError::ElementSegmentOutOfBounds => {
             RuntimeError::Trap(Trap::TableOutOfBounds)
         }
-        other => RuntimeError::Refused(format!("baseline code generation: {other:?}")),
+        other => RuntimeError::Refused(format!("baseline code generation: {other}")),
     }
 }
 
@@ -1584,7 +1590,9 @@ fn instantiate_module(
                 }
                 global_addrs.push(export.address);
             }
-            ImportDesc::Tag(_) => return Err(RuntimeError::UnsupportedFeature("tags")),
+            ImportDesc::Tag(_) => {
+                return Err(RuntimeError::UnsupportedFeature("exception-handling tags"))
+            }
         }
     }
 
