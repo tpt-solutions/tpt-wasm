@@ -24,9 +24,20 @@ records which levels are checked by executable code and which are still proof ob
 
 ## Main items
 
+- `check_v0` — runs the V0 type and configuration checks.
 - `project_function_to_model` — projects an IR function into the `tpt-wasm-semantics` model,
   so it can be checked against the model's transitions.
 - `IrProjectionError` — why a projection was refused.
+- `VerificationLevel` — the seven levels above, as a Rust enum.
+
+## Example
+
+```rust,ignore
+use tpt_wasm_verify::project_function_to_model;
+
+// `function` is an IR function from `tpt-wasm-ir`.
+let model = project_function_to_model(&function)?;
+```
 
 ## Testing
 
