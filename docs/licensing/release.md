@@ -40,5 +40,5 @@ Before any public release, complete all items:
 
 ## Legal review
 
-Obtain appropriate legal review before any public MIT/Apache release.
-Do not rely solely on automation for licensing decisions.
+The maintainer has waived an external legal review before a public MIT/Apache release.
+The automated checks (`cargo deny check`, the provenance audit above) still apply.

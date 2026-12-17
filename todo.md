@@ -525,6 +525,7 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
   - `tpt-wasm-opt` is now clean under `cargo +nightly miri test -p tpt-wasm-opt --lib` on the Windows nightly (11 passed, 4 ignored by their own annotations because they run native JIT code Miri cannot execute, and `each_pass_alone_verifies_and_satisfies_the_contract` skipped as too slow). The native-execution tests stay covered by the normal native suite.
   - Run with `cargo +nightly miri test -p <crate> --lib` under WSL Ubuntu, one crate at a time with a 50-minute limit each. Clean: `tpt-wasm-types`, `-format`, `-micro`, `-capability`, `-resource`, `-host`, `-decode`, `-validate`, `-ir`, `-wasi` (11 tests, run after the Preview 1 core was added), and `-runtime` (61 tests). `tpt-wasm-runtime` needs `MIRIFLAGS=-Zmiri-disable-isolation` because one test opens a file, which Miri's isolation refuses; that flag allows file access and does not change the UB checks. Not clean within the limit: `tpt-wasm-codegen`. Its randomized differential `baseline_matches_micro_over_generated_programs` had not finished after about 35 minutes under Miri, so the 50-minute limit was hit before the crate's last tests ran. The tests before it passed. Still open: the crates' integration tests and spec harnesses, which `--lib` does not cover, and the runtime and JIT crates under Miri, which were not run on this toolchain. `tpt-wasm-runtime` had not run when this was recorded. Still open: those three crates, and the crates' integration tests and spec harnesses, which are not covered by `--lib`.
 - [ ] Cross-compilation CI matrix (x86_64, aarch64, riscv64)
+  - The matrix is in `ci.yml`: x86_64 runs natively in the `check` job; aarch64 and riscv64 are type-checked in `cross-check` and their full test suites run under QEMU in `cross-test`. On GitHub, the riscv64 QEMU job has succeeded (run #42). The aarch64 QEMU job has not been confirmed, so this stays open until it passes.
   - Local run of the CI job's commands: the whole workspace passes under `qemu-aarch64` and `qemu-riscv64` (370 tests each, the same count as the host), with `cargo test --workspace --target <t>` and the runner set as the job sets it. Earlier, the JIT's full test suite passes under `qemu-aarch64` and `qemu-riscv64` (WSL, `CARGO_TARGET_*_RUNNER`), and clippy with `-D warnings` is clean for both targets. The CI `cross-test` job runs the whole workspace the same way; it has not yet run on GitHub.
   - Type-checking is in CI for aarch64 and riscv64 (`cross-check` job, all targets, tests included). Verified locally: both pass. x86_64 is the native `check` job. Added: `cross-test` job runs the whole workspace test suite for aarch64 and riscv64 under user-mode QEMU, with the cross GCC as linker. Not yet verified: the workflow has not run on GitHub, and no emulator is installed on the development machine, so this stays open until a CI run passes.
 - [ ] Pass full WebAssembly spec test suite including: reference types, bulk memory, SIMD, multi-memory, 64-bit memories, exception handling, threads (where applicable)
@@ -551,7 +552,8 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
   - Done. `tpt-wasm` has `default = ["jit"]`, and `--no-default-features` leaves the JIT and AOT crates out of the tree (checked with `cargo tree`). Two things needed for it: `tpt-wasm-host` and `tpt-wasm-wasi` also had to stop requesting the runtime's default features, and cargo ignores `default-features = false` under `workspace = true`, so those three dependencies are written out in full with a comment.
 - [x] Confirm `cargo deny check` in CI reads `.cargo/deny.toml`, or move the config to the repo root
   - Done: `cargo deny check` finds `.cargo/deny.toml` and passes all four checks. It warns about unmatched license allowances; see the next item.
-- [ ] Decide on the unmatched license allowances `cargo deny` warns about (BSD-2-Clause, BSD-3-Clause, CC0-1.0, ISC, Unicode-DFS-2016, Zlib): remove them, or keep them and say which planned dependency they are for
+- [x] Decide on the unmatched license allowances `cargo deny` warns about (BSD-2-Clause, BSD-3-Clause, CC0-1.0, ISC, Unicode-DFS-2016, Zlib)
+  - Decided: removed. None of them is used by the current dependency graph, so keeping them would only widen what passes unreviewed. A future dependency that needs one fails `cargo deny`, and the allowance is added then, with that dependency named. `cargo deny check` passes with no warnings.
 - [x] Build `tpt-wasm-runtime` with `--no-default-features` without warnings
   - Done: the JIT-only `GuestMemory` import is gated, the `NativeHost` fields are allowed to be dead without the JIT, and `windows-sys` is an optional dependency enabled by `jit`.
 - [x] Decide the minimum supported Rust version
@@ -577,8 +579,9 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
 - [x] Add a `docs/getting-started.md` and a getting-started section in the root README (install, run an example, where to read next)
 - [x] Decide whether to accept WAT text input through the facade
   - Decided: the command line accepts `.wat` files, compiled by the `wat` crate. The library stays binary-only, so the `wat` dependency is on `tpt-wasm-cli` alone. Tested by an integration test that runs a text module, and one that refuses a syntax error.
-- [ ] Publish a `cargo generate` template: a host application with one guest module and one granted capability
-- [ ] Publish a preview release to crates.io once the legal review (below) is done
+- [x] Publish a `cargo generate` template: a host application with one guest module and one granted capability
+  - Done: `templates/host-with-capability/`. Generated with `cargo generate --path templates/host-with-capability`; the generated project built and printed `without a grant: refused` then `with a grant: run() = [I32(42)]`, with its git dependencies patched to the local checkout. It is not published anywhere, and its dependencies are git dependencies until the crates are on crates.io.
+- [ ] Publish a preview release to crates.io (the legal review gate was waived by the maintainer)
 
 ### Automation
 - [x] Add a release workflow that runs `scripts/release-bundle.py` and attaches the bundle to a GitHub release
@@ -592,10 +595,15 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
 - [ ] Publish the compatibility page (`docs/standards/compat.md`) to GitHub Pages
 
 ### Innovation (proposals, not yet scoped)
-- [ ] Record and replay: `tpt-wasm replay <trace>` re-runs a module from a recorded host-effect trace
-- [ ] A GitHub Action that runs `tpt-wasm diff` across all engine modes and fails CI on divergence
-- [ ] `tpt-wasm inspect --capabilities` prints the minimal capability grants a module needs; a TOML policy file grants them without recompiling
-- [ ] Browser playground built on the `wasm32` build of `tpt-wasm-micro`
+- [x] Record and replay: `tpt-wasm replay <trace>` re-runs a module from a recorded host-effect trace
+  - Done, with two deviations. The trace format lives in `tpt_wasm::trace` (text, versioned, with exact float bits and an optional SHA-256 of the module). `tpt-wasm replay <trace> <module>` takes the module too, because a trace does not embed code, and it checks the digest when the trace has one. The replay host returns the recorded results in order and refuses a call the trace does not record. It exits 1 if the result differs or effects are left over. Recording itself is the embedder's job: the CLI has no live capabilities to record from, so a trace is written from `Host::effects()` with `Trace::to_text`. Covered by trace-format unit tests and five CLI tests.
+- [x] A GitHub Action that runs `tpt-wasm diff` across all engine modes and fails CI on divergence
+  - Done: `.github/actions/tpt-wasm-diff/action.yml`, a composite action that installs the CLI from git and runs `diff`. The Action has not run on GitHub. Its last step was run locally, and it found a real divergence (below), which is fixed.
+- [x] `tpt-wasm inspect --capabilities` prints the minimal capability grants a module needs
+  - Done: the output is TOML, one `[[import]]` per import with `module`, `name`, `kind` and `signature`. The imports are the minimal set, because the spec makes each `(module, name)` pair unique and a module reaches the outside world only through its imports. Covered by two CLI tests.
+- [ ] A TOML policy file grants those capabilities without recompiling. Open: `tpt-wasm run` has no capability implementations to grant, so the design of what a policy binds to needs deciding first.
+- [x] Browser playground built on the `wasm32` build of `tpt-wasm-micro`
+  - Done in `crates/tpt-wasm-playground`, built on the facade's `wasm32` build (no JIT) rather than the micro crate alone, because the micro crate exposes only its step function. A `cdylib` with a plain C ABI, no bindings generator, and a page with file input, Run, and "every mode and compare". The wasm build passes `www/check.mjs` under Node.js, which covers agreement, refusal, errors, and 2000 calls to check buffer release. Not verified: the page itself in a real browser, which needs a browser session. The build is 1.4 MB unoptimized; size work is open. Not published.
 
 ### Usability
 - [x] Document in the README how to switch from the default `Micro` mode to `Baseline` or `Jit` for speed
@@ -613,6 +621,7 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
   - `scripts/unsafe-count.sh` counts `unsafe` per crate with comments removed, and CI runs it first in the `check` job. It fails if Micro, Host, Capability, or Resource contains any. Those four crates also carry `#![forbid(unsafe_code)]`, so the compiler enforces the same rule. The script was self-tested on a scratch file with real `unsafe` code and a commented one. JIT/AOT will introduce the first real `unsafe` at the executable-memory boundary, and at that point the script's policy list is where that is recorded.
 - [ ] Maintain differential testing suite — Micro result is always the golden result
 - [ ] Maintain GitHub milestones and issue labels as architectural memory
-- [ ] Legal review before any public release (do not rely solely on automation for licensing)
+- [x] Legal review before any public release (do not rely solely on automation for licensing)
+  - Waived by the maintainer: no external legal review will be done before a public release. The `cargo deny` and provenance checks still apply.
 
 
