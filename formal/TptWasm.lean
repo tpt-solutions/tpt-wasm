@@ -42,3 +42,5 @@ import TptWasm.Nested.Trap
 import TptWasm.Nested.TrapSim
 import TptWasm.Nested.TrapProgram
 import TptWasm.Nested.TrapExample
+import TptWasm.Proofs.Chain
+import TptWasm.Nested.ChainExample

@@ -70,6 +70,8 @@ goes to `.lake/`, which is gitignored.
 | `TptWasm/Proofs/Fold.lean` | Constant-condition folding: the block-level step, given the condition's binding. |
 | `TptWasm/Proofs/FoldGlobal.lean` | Constant-condition folding: the invariant, its preservation, and the body lemmas. |
 | `TptWasm/Proofs/FoldWhole.lean` | Constant-condition folding: `fold_behaviour`, the whole function. |
+| `TptWasm/Proofs/Chain.lean` | The composed chain for the nested lowering: nested Wasm to IR, then CFG pruning, folding, threading, merging, and folding then threading then merging. |
+| `TptWasm/Nested/ChainExample.lean` | A zero-local nested program on which folding, threading, merging and the three-pass sequence all apply, checked end to end. |
 
 `TptWasm.lean` imports all of them, so `lake build` checks the whole model.
 
