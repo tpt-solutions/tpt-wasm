@@ -23,12 +23,16 @@ git clone https://github.com/tpt-solutions/tpt-wasm
 cd tpt-wasm
 cargo run -p tpt-wasm --example add           # one export, one call
 cargo run -p tpt-wasm --example engine_modes  # one module, every engine mode, results compared
+cargo run -p tpt-wasm --example capabilities # a guest is refused until its capability is granted
+cargo run -p tpt-wasm --example two_instances  # one module calls an export of another
 ```
 
 | Example | Shows |
 |---|---|
 | `add` | Building an engine, instantiating bytes, calling an export |
 | `engine_modes` | Running the same module on `Micro`, `Baseline`, `Optimizing` and `Jit`, and asserting that they agree |
+| `capabilities` | Registering a capability, backing a guest import with it, and the refusal before the grant |
+| `two_instances` | Defining one instance in the linker, and importing its export into a second instance |
 
 ## 3. Call your own module
 
@@ -43,9 +47,16 @@ let mut instance = engine.instantiate_file("my_module.wasm")?;
 let out = instance.call("my_export", vec![Value::I32(7)])?;
 ```
 
-Modules are binary. The examples hand-encode a few bytes, because the project does not yet
-accept text (`.wat`) input. To produce a `.wasm` from text today, use any WebAssembly toolchain
-(for example `wat2wasm` from the WABT project, or `wasm-tools`) outside this repository.
+The library takes binary modules. The examples hand-encode a few bytes so that they need no
+extra tools. The `tpt-wasm` command line also accepts text: a `.wat` file is compiled first.
+
+```sh
+cargo run -p tpt-wasm-cli -- run add.wat add i32:2 i32:3
+```
+
+Text is compiled by the `wat` crate, which is a dependency of the command line only. The library
+itself stays binary-only, so an embedding application that wants text input adds that crate
+itself.
 
 ## 4. Choose an engine mode
 

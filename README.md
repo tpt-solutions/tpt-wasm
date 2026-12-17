@@ -67,6 +67,8 @@ Then run the examples from a clone of this repository:
 ```sh
 cargo run -p tpt-wasm --example add           # one export, one call
 cargo run -p tpt-wasm --example engine_modes  # one module on every engine mode, results compared
+cargo run -p tpt-wasm --example capabilities # a guest is refused until its capability is granted
+cargo run -p tpt-wasm --example two_instances  # one module calls an export of another
 ```
 
 The `tpt-wasm` command-line tool validates, inspects, runs and diffs modules:
