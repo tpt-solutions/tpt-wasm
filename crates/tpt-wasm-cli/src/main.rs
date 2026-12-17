@@ -15,12 +15,13 @@ use tpt_wasm_format::{ExportDesc, ImportDesc, Module};
 
 const USAGE: &str = "\
 Usage:
-  tpt-wasm validate <module.wasm>
-  tpt-wasm inspect  <module.wasm>
-  tpt-wasm run  [--mode <mode>] <module.wasm> <export> [args...]
-  tpt-wasm diff <module.wasm> <export> [args...]
+  tpt-wasm validate <module>
+  tpt-wasm inspect  <module>
+  tpt-wasm run  [--mode <mode>] <module> <export> [args...]
+  tpt-wasm diff <module> <export> [args...]
   tpt-wasm --version
 
+A module is a binary .wasm file, or a text .wat file that is compiled first.
 Modes:     micro (default), baseline, optimizing, jit
 Arguments: i32:<n>  i64:<n>  f32:<x>  f64:<x>
 
@@ -160,20 +161,30 @@ fn diff_command(args: &[String]) -> CliResult {
         outcomes.push((mode, outcome));
     }
 
-    let (reference_mode, reference) = &outcomes[0];
-    let divergent: Vec<String> = outcomes
+    compare_outcomes(&outcomes).map_err(failed)?;
+    println!("all {} modes agree", outcomes.len());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Checks that every mode gave the outcome the first one gave. The first is Micro, the reference.
+/// Returns the disagreeing modes in the error. Kept apart from `diff_command` so the divergence
+/// path can be tested with outcomes that really differ, which no real engine mode produces today.
+fn compare_outcomes(outcomes: &[(EngineMode, String)]) -> Result<(), String> {
+    let Some(((reference_mode, reference), rest)) = outcomes.split_first() else {
+        return Ok(());
+    };
+    let divergent: Vec<String> = rest
         .iter()
         .filter(|(_, outcome)| outcome != reference)
         .map(|(mode, _)| format!("{mode:?}"))
         .collect();
     if divergent.is_empty() {
-        println!("all {} modes agree", outcomes.len());
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     } else {
-        Err(failed(format!(
+        Err(format!(
             "{} disagree with {reference_mode:?}",
             divergent.join(", ")
-        )))
+        ))
     }
 }
 
@@ -256,8 +267,14 @@ fn format_value(value: &Value) -> String {
     }
 }
 
+/// Reads a module as bytes. A `.wat` file is text, and is compiled to bytes first, so the command line
+/// accepts either form. Everything below this point works on bytes.
 fn read_module(path: &str) -> Result<Vec<u8>, CliError> {
-    fs::read(path).map_err(|error| failed(format!("cannot read {path}: {error}")))
+    if path.ends_with(".wat") {
+        wat::parse_file(path).map_err(|error| failed(format!("{path}: {error}")))
+    } else {
+        fs::read(path).map_err(|error| failed(format!("cannot read {path}: {error}")))
+    }
 }
 
 fn decode(path: &str, bytes: &[u8]) -> Result<Module, CliError> {
@@ -290,4 +307,51 @@ fn usage(message: impl Into<String>) -> CliError {
 
 fn failed(message: impl Into<String>) -> CliError {
     CliError::Failed(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcomes(results: [&str; 4]) -> Vec<(EngineMode, String)> {
+        ALL_MODES
+            .into_iter()
+            .zip(results.map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn modes_that_agree_pass() {
+        let agreed = outcomes(["i32:5", "i32:5", "i32:5", "i32:5"]);
+        assert_eq!(compare_outcomes(&agreed), Ok(()));
+    }
+
+    #[test]
+    fn one_disagreeing_mode_is_named_against_the_reference() {
+        let diverged = outcomes(["i32:5", "i32:5", "i32:5", "i32:6"]);
+        assert_eq!(
+            compare_outcomes(&diverged),
+            Err("Jit disagree with Micro".to_owned())
+        );
+    }
+
+    #[test]
+    fn several_disagreeing_modes_are_all_named() {
+        let diverged = outcomes(["error: trap", "i32:1", "error: trap", "i32:1"]);
+        assert_eq!(
+            compare_outcomes(&diverged),
+            Err("Baseline, Jit disagree with Micro".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_disagreement_about_an_error_counts() {
+        let diverged = outcomes(["error: trap", "error: trap", "error: trap", "i32:0"]);
+        assert!(compare_outcomes(&diverged).is_err());
+    }
+
+    #[test]
+    fn no_outcomes_is_not_a_disagreement() {
+        assert_eq!(compare_outcomes(&[]), Ok(()));
+    }
 }

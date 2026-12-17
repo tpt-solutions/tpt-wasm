@@ -133,3 +133,36 @@ fn an_unknown_command_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("unknown command `frobnicate`"));
 }
+
+/// Writes `text` to a `.wat` file unique to this test.
+fn wat_file(name: &str, text: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("tpt-wasm-cli-{}-{name}.wat", std::process::id()));
+    fs::write(&path, text).expect("write the test module");
+    path
+}
+
+#[test]
+fn run_accepts_a_text_module_and_compiles_it_first() {
+    let path = wat_file(
+        "run-text",
+        r#"(module (func (export "add") (param i32 i32) (result i32)
+             local.get 0 local.get 1 i32.add))"#,
+    );
+    let output = tpt_wasm(&["run", path.to_str().unwrap(), "add", "i32:2", "i32:3"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "i32:5\n");
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn a_text_module_with_a_syntax_error_is_refused_with_status_1() {
+    let path = wat_file("run-bad-text", "(module (func (export \"f\") bogus))");
+    let output = tpt_wasm(&["validate", path.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("bogus"),
+        "stderr: {}",
+        stderr(&output)
+    );
+    let _ = fs::remove_file(path);
+}

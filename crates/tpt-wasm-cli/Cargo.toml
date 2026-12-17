@@ -19,3 +19,5 @@ path = "src/main.rs"
 [dependencies]
 tpt-wasm.workspace = true
 tpt-wasm-format.workspace = true
+# Text-format (.wat) input for the command line only. The library stays binary-only.
+wat = "1"

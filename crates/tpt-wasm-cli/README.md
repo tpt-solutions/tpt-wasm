@@ -63,7 +63,7 @@ every mode must agree with the Micro interpreter.
   accepted.
 - `run` uses the default configuration. It gives no capabilities to the module, so a module that
   imports host functions is refused at instantiation.
-- Text-format (`.wat`) input is not accepted. Convert with a WebAssembly toolchain first.
+- Text-format `.wat` input is compiled with the `wat` crate. The library takes binary modules only.
 
 ## Building
 
