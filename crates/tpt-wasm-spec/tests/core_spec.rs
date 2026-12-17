@@ -37,10 +37,9 @@
 //! left is proposal work, tracked per-proposal in `feature-registry.toml`. The
 //! blocker behind each file, as the error a single failing directive reports:
 //! - `multi_value` -- a type-index block type (`(block (result i32 i32) ...)`).
-//!   Only the empty and single-result forms decode today. Six files:
-//!   `block.wast`, `br.wast`, `fac.wast`, `func.wast`, `if.wast`, `loop.wast`,
-//!   each failing on its first module with `InvalidBlockType`. This is the
-//!   largest remaining cluster by file count.
+//!   The interpreter runs the six files now (`tests/multi_value.rs`), but the
+//!   compiled tiers do not lower a multi-value block yet, so they are not in
+//!   this all-engine list.
 //! - `reference_types` (multi-table and `externref`) -- `table.wast`,
 //!   `call_indirect.wast`, `exports.wast`, `select.wast` need more than one
 //!   table (`MVP modules may contain at most one table`); `table.wast`,
@@ -53,10 +52,9 @@
 //! - `extended_const` -- `global.wast` needs arithmetic inside a global
 //!   initializer (`InvalidOpcode(108)`), and `spectest`'s globals.
 //! - `exceptions` -- the tag section now decodes, and the interpreter runs
-//!   `throw`, `try_table` and `throw_ref`. The four exception files in
-//!   `testdata/exceptions/` are vendored but not registered: `throw.wast` and
-//!   `throw_ref.wast` need multi-value block types, and `try_table.wast` needs
-//!   those too and typed references, and `tag.wast` needs `rec` groups.
+//!   `throw`, `try_table` and `throw_ref`. `throw.wast` and `throw_ref.wast`
+//!   run on the interpreter (`tests/exception_files.rs`). `try_table.wast` needs
+//!   tail calls (`return_call`), and `tag.wast` needs `rec` groups.
 //!   `unwind.wast` is the proposal outright.
 //! - `typed_references` -- `local_init.wast` needs `(ref null extern)`.
 //! - `names.wast` contains identifiers with bidirectional-control Unicode
