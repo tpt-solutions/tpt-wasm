@@ -133,3 +133,7 @@ fixtures and to the seeded differential generator.
 ## Multi-memory suite
 
 The 41 files in `multi-memory/` are copied unmodified from `test/core/multi-memory` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, the same revision as the Core files above. They were fetched as raw bytes over HTTPS and checked against that revision. `tests/multi_memory.rs` runs them and pins the directive count of every file. The interpreter runs every directive. The baseline, optimizing engine and native tier run the same directives and must match the interpreter on each one.
+
+## Exception handling (not yet a suite)
+
+The four files in `exceptions/` are copied unmodified from `test/core/exceptions` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, the same revision as the Core files above. They were fetched as raw bytes over HTTPS and checked against that revision. They are vendored but not registered. Measured by directive count (`assert_*`, `module`, `invoke`, `register`): `try_table.wast` 129, `throw_ref.wast` 29, `throw.wast` 25, `tag.wast` 14. The interpreter now implements `exnref`, `throw`, `throw_ref`, `try_table` and the tag section (see `todo.md`), and the four files are blocked by proposals outside that slice: multi-value block types (`throw.wast`, `throw_ref.wast`, `try_table.wast`), typed function references and `rec` groups (`tag.wast`, `try_table.wast`), and tail calls (`try_table.wast`).
