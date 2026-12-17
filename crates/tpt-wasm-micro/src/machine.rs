@@ -164,7 +164,7 @@ pub fn step(machine: &mut Machine) -> Step {
             return Step::Trap(Trap::StepsExhausted);
         }
     }
-    if machine.steps % DEADLINE_CHECK_INTERVAL == 0 {
+    if machine.steps.is_multiple_of(DEADLINE_CHECK_INTERVAL) {
         if let Some(deadline) = machine.deadline {
             if std::time::Instant::now() >= deadline {
                 return Step::Trap(Trap::DeadlineExceeded);

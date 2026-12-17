@@ -1555,7 +1555,7 @@ pub fn table_slots(module: &IrModule) -> Vec<Option<u32>> {
                     .iter()
                     .flatten()
                     .all(|index| *index >= imports)
-            }) && table.init.flatten().map_or(true, |index| index >= imports)
+            }) && table.init.flatten().is_none_or(|index| index >= imports)
         })
         .filter(|table| table.init_expr.is_none())
         .filter(|table| {

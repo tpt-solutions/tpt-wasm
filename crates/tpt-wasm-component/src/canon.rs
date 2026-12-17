@@ -1054,7 +1054,7 @@ pub(crate) fn lift_string(
     if byte_length > MAX_STRING_BYTE_LENGTH as u64 {
         return Err("the string is too long for the canonical ABI".to_owned());
     }
-    if (pointer as usize).checked_rem(alignment) != Some(0) {
+    if !(pointer as usize).is_multiple_of(alignment) {
         return Err("the string is not aligned for its encoding".to_owned());
     }
     let bytes = memory.read(pointer, byte_length as u32)?;
@@ -1064,10 +1064,8 @@ pub(crate) fn lift_string(
         }
         StringDecoding::Utf16 => {
             // A byte length of a UTF-16 string is even, so every code unit is whole.
-            let pairs = bytes.chunks_exact(2);
-            let units: Vec<u16> = pairs
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                .collect();
+            let (pairs, _) = bytes.as_chunks::<2>();
+            let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
             String::from_utf16(&units).map_err(|_| "the string is not valid UTF-16".to_owned())
         }
         StringDecoding::Latin1 => Ok(bytes.iter().map(|&byte| char::from(byte)).collect()),
@@ -1115,7 +1113,7 @@ fn lift_list(
     types: &[ComponentTypeDef],
 ) -> Result<Vec<ComponentValue>, String> {
     let (size, align) = size_align(element, types);
-    if (pointer as usize).checked_rem(align) != Some(0) {
+    if !(pointer as usize).is_multiple_of(align) {
         return Err("a list is not aligned for its element".to_owned());
     }
     let length = u64::from(count) * size as u64;

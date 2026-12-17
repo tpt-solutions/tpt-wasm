@@ -1850,7 +1850,7 @@ impl BaselineMemory {
     /// Set the size in bytes, after native code has grown the memory in place. Refused when the size is
     /// past the allocation, which native code never reaches, since it checks against the allocation.
     pub fn set_len_bytes(&mut self, len: usize) -> bool {
-        if len > self.data.len() || len % PAGE_SIZE != 0 {
+        if len > self.data.len() || !len.is_multiple_of(PAGE_SIZE) {
             return false;
         }
         if len > self.len {
@@ -2151,7 +2151,7 @@ fn apply_segment(
     let start = segment.offset as usize;
     if start
         .checked_add(segment.elements.len())
-        .map_or(true, |end| end > table.elements.len())
+        .is_none_or(|end| end > table.elements.len())
     {
         return Err(CodegenError::ElementSegmentOutOfBounds);
     }
@@ -3170,9 +3170,7 @@ impl BaselineModule {
     pub fn is_free_for(&self, index: usize) -> bool {
         self.memories.iter().enumerate().all(|(memory, slot)| {
             !reaches(&self.memory_reach, index, memory)
-                || slot
-                    .as_ref()
-                    .map_or(true, |shared| shared.try_lock().is_ok())
+                || slot.as_ref().is_none_or(|shared| shared.try_lock().is_ok())
         })
     }
 
