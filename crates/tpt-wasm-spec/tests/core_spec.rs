@@ -37,9 +37,8 @@
 //! left is proposal work, tracked per-proposal in `feature-registry.toml`. The
 //! blocker behind each file, as the error a single failing directive reports:
 //! - `multi_value` -- a type-index block type (`(block (result i32 i32) ...)`).
-//!   The interpreter and the baseline run the six files (`tests/multi_value.rs`),
-//!   but the optimizer refuses three of them, so they are not in this all-engine
-//!   list yet.
+//!   All three engines run the six files (`tests/multi_value.rs`); they are not
+//!   yet in this all-engine list.
 //! - `reference_types` (multi-table and `externref`) -- `table.wast`,
 //!   `call_indirect.wast`, `exports.wast`, `select.wast` need more than one
 //!   table (`MVP modules may contain at most one table`); `table.wast`,
