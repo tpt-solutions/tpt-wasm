@@ -134,9 +134,9 @@ fixtures and to the seeded differential generator.
 
 The 41 files in `multi-memory/` are copied unmodified from `test/core/multi-memory` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, the same revision as the Core files above. They were fetched as raw bytes over HTTPS and checked against that revision. `tests/multi_memory.rs` runs them and pins the directive count of every file. The interpreter runs every directive. The baseline, optimizing engine and native tier run the same directives and must match the interpreter on each one.
 
-## Multi-value (interpreter only)
+## Multi-value
 
-The six files in `multi-value/` (`block.wast`, `br.wast`, `fac.wast`, `func.wast`, `if.wast`, `loop.wast`) are copied unmodified from `test/core` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, fetched as raw bytes over HTTPS. `tests/multi_value.rs` runs them on the interpreter and pins every directive kind. The compiled engines refuse them, since they do not lower a multi-value block yet, and the test pins that refusal. The `assert_invalid` directives are skipped, as in every suite.
+The six files in `multi-value/` (`block.wast`, `br.wast`, `fac.wast`, `func.wast`, `if.wast`, `loop.wast`) are copied unmodified from `test/core` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, fetched as raw bytes over HTTPS. `tests/multi_value.rs` runs them on the interpreter and the baseline, and pins every directive kind. The optimizing tier refuses `block`, `if` and `loop` at instantiation, because its contract check does not account for block parameters yet. The test allows only that refusal there, never a wrong value. The `assert_invalid` directives are skipped, as in every suite.
 
 ## Tail calls (not yet a suite)
 
