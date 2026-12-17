@@ -3,8 +3,10 @@
 
 //! Tests for module validation and the decode/validate boundary.
 
-use tpt_wasm_format::{ConstExpr, Export, ExportDesc, Function, Global, Module};
-use tpt_wasm_types::{FunctionType, GlobalType, ReferenceType, ResultType, ValueType};
+use tpt_wasm_format::{
+    ConstExpr, Export, ExportDesc, Function, Global, Import, ImportDesc, Module, Tag,
+};
+use tpt_wasm_types::{FunctionType, GlobalType, ReferenceType, ResultType, TagType, ValueType};
 
 use super::{validate, ValidationError};
 
@@ -439,4 +441,64 @@ fn memory_copy_names_its_destination_and_source_memories() {
         validate(module_with_memories(1, body)),
         Err(ValidationError::UnknownMemory(1))
     );
+}
+
+#[test]
+fn a_defined_tag_with_parameters_and_no_results_is_accepted() {
+    let module = Module {
+        types: vec![function_type(vec![ValueType::I32], Vec::new())],
+        tags: vec![Tag {
+            tag_type: TagType {
+                function_type: function_type(vec![ValueType::I32], Vec::new()),
+            },
+        }],
+        exports: vec![Export {
+            name: "exc".into(),
+            desc: ExportDesc::Tag(0),
+        }],
+        ..Module::default()
+    };
+    assert!(validate(module).is_ok());
+}
+
+#[test]
+fn a_defined_tag_with_a_result_is_rejected() {
+    let module = Module {
+        types: vec![function_type(Vec::new(), vec![ValueType::I32])],
+        tags: vec![Tag {
+            tag_type: TagType {
+                function_type: function_type(Vec::new(), vec![ValueType::I32]),
+            },
+        }],
+        ..Module::default()
+    };
+    assert_eq!(validate(module), Err(ValidationError::InvalidTagResult));
+}
+
+#[test]
+fn an_imported_tag_with_a_result_is_rejected() {
+    let module = Module {
+        types: vec![function_type(Vec::new(), vec![ValueType::I64])],
+        imports: vec![Import {
+            module: "host".into(),
+            name: "exc".into(),
+            desc: ImportDesc::Tag(TagType {
+                function_type: function_type(Vec::new(), vec![ValueType::I64]),
+            }),
+        }],
+        ..Module::default()
+    };
+    assert_eq!(validate(module), Err(ValidationError::InvalidTagResult));
+}
+
+#[test]
+fn exporting_a_tag_index_that_does_not_exist_is_rejected() {
+    let module = Module {
+        exports: vec![Export {
+            name: "exc".into(),
+            desc: ExportDesc::Tag(0),
+        }],
+        ..Module::default()
+    };
+    assert_eq!(validate(module), Err(ValidationError::UnknownTag(0)));
 }

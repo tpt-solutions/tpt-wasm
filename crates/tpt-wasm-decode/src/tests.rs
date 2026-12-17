@@ -5,10 +5,11 @@
 
 use tpt_wasm_format::{
     ConstExpr, CustomSection, DataMode, DataSegment, Element, ElementInit, ElementMode, Export,
-    ExportDesc, Function, Global, Import, ImportDesc, Memory, Module, Table,
+    ExportDesc, Function, Global, Import, ImportDesc, Memory, Module, Table, Tag,
 };
 use tpt_wasm_types::{
-    FunctionType, GlobalType, Limits, MemoryType, RefType, ResultType, TableType, ValueType,
+    FunctionType, GlobalType, Limits, MemoryType, RefType, ResultType, TableType, TagType,
+    ValueType,
 };
 
 use super::{decode, encode, DecodeError};
@@ -340,4 +341,81 @@ fn an_expression_segment_round_trips_without_losing_its_null() {
     let decoded = decode(&bytes).unwrap();
     assert_eq!(decoded, module);
     assert_eq!(encode(&decoded).unwrap(), bytes);
+}
+
+/// A module with one imported tag, one defined tag, and both exported, so every tag form is
+/// exercised: the import and the export kinds and the tag section.
+fn tagged_module() -> Module {
+    let int_tag = function_type(vec![ValueType::I32], Vec::new());
+    Module {
+        types: vec![int_tag.clone()],
+        imports: vec![Import {
+            module: "host".into(),
+            name: "exc".into(),
+            desc: ImportDesc::Tag(TagType {
+                function_type: int_tag.clone(),
+            }),
+        }],
+        tags: vec![Tag {
+            tag_type: TagType {
+                function_type: int_tag,
+            },
+        }],
+        exports: vec![Export {
+            name: "own".into(),
+            desc: ExportDesc::Tag(1),
+        }],
+        ..Module::default()
+    }
+}
+
+#[test]
+fn tags_round_trip_as_imports_definitions_and_exports() {
+    let module = tagged_module();
+    let bytes = encode(&module).expect("a tagged module encodes");
+    assert_eq!(decode(&bytes).expect("a tagged module decodes"), module);
+}
+
+#[test]
+fn a_tag_with_a_result_type_is_still_decodable_and_left_to_the_validator() {
+    let mut module = tagged_module();
+    module.types = vec![function_type(Vec::new(), vec![ValueType::I32])];
+    module.imports.clear();
+    module.tags[0].tag_type.function_type = module.types[0].clone();
+    let bytes = encode(&module).expect("the encoder does not check result types");
+    assert_eq!(decode(&bytes).expect("it decodes"), module);
+}
+
+#[test]
+fn a_tag_whose_type_is_missing_from_the_type_section_is_not_encodable() {
+    let mut module = tagged_module();
+    module.types.clear();
+    assert!(encode(&module).is_err());
+}
+
+#[test]
+fn a_tag_type_index_out_of_range_is_refused_by_the_decoder() {
+    let module = tagged_module();
+    let mut bytes = encode(&module).expect("encodes");
+    // The tag section is id 13 with its payload's last byte the type index; rewrite that index.
+    let position = bytes
+        .windows(2)
+        .rposition(|pair| pair == [0x00, 0x00])
+        .expect("the tag entry is present");
+    bytes[position + 1] = 0x05;
+    assert!(decode(&bytes).is_err());
+}
+
+#[test]
+fn a_tag_section_comes_after_memories_and_before_globals() {
+    let mut module = tagged_module();
+    module.globals = vec![Global {
+        global_type: GlobalType {
+            value_type: ValueType::I32,
+            mutable: false,
+        },
+        init: const_i32(0),
+    }];
+    let bytes = encode(&module).expect("encodes");
+    assert_eq!(decode(&bytes).expect("decodes"), module);
 }

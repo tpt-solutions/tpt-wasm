@@ -17,6 +17,8 @@ pub(crate) struct ModuleContext {
     pub table_types: Vec<TableType>,
     pub memory_count: usize,
     pub global_types: Vec<GlobalType>,
+    /// The type of each tag, imported tags first, then the module's own.
+    pub tag_types: Vec<FunctionType>,
     /// The data count section's value, if the module declares one.
     pub data_count: Option<u32>,
     /// The element type of each element segment, in segment order.
@@ -112,9 +114,6 @@ fn leb_u32(bytes: &[u8], mut pos: usize) -> (u32, usize) {
 }
 
 pub(crate) fn validate_module(module: &Module) -> Result<(), ValidationError> {
-    if !module.tags.is_empty() {
-        return Err(ValidationError::UnsupportedFeature("tags"));
-    }
     validate_types(&module.types)?;
     let context = build_context(module)?;
     validate_exports(module, &context)?;
@@ -153,6 +152,7 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
     let mut table_types = Vec::new();
     let mut memory_count = 0usize;
     let mut global_types = Vec::new();
+    let mut tag_types = Vec::new();
     for import in &module.imports {
         match &import.desc {
             ImportDesc::Function(index) => {
@@ -177,7 +177,10 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
                 validate_global_type(*global_type)?;
                 global_types.push(*global_type);
             }
-            ImportDesc::Tag(_) => return Err(ValidationError::UnsupportedFeature("tags")),
+            ImportDesc::Tag(tag_type) => {
+                validate_tag_type(&tag_type.function_type)?;
+                tag_types.push(tag_type.function_type.clone());
+            }
         }
     }
     for function in &module.functions {
@@ -202,6 +205,10 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
         validate_global_type(global.global_type)?;
         global_types.push(global.global_type);
     }
+    for tag in &module.tags {
+        validate_tag_type(&tag.tag_type.function_type)?;
+        tag_types.push(tag.tag_type.function_type.clone());
+    }
     let elem_types = module
         .elements
         .iter()
@@ -215,8 +222,17 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
         table_types,
         memory_count,
         global_types,
+        tag_types,
         declared_functions: declared_functions(module),
     })
+}
+
+/// A tag's type takes parameters, the values an exception carries, and no results.
+fn validate_tag_type(function_type: &FunctionType) -> Result<(), ValidationError> {
+    if !function_type.results.0.is_empty() {
+        return Err(ValidationError::InvalidTagResult);
+    }
+    Ok(())
 }
 
 fn validate_limits(limits: &Limits, maximum: u64, kind: &str) -> Result<(), ValidationError> {
@@ -275,7 +291,11 @@ fn validate_exports(module: &Module, context: &ModuleContext) -> Result<(), Vali
                     return Err(ValidationError::UnknownGlobal(index));
                 }
             }
-            ExportDesc::Tag(_) => return Err(ValidationError::UnsupportedFeature("tags")),
+            ExportDesc::Tag(index) => {
+                if index as usize >= context.tag_types.len() {
+                    return Err(ValidationError::UnknownTag(index));
+                }
+            }
         }
     }
     Ok(())

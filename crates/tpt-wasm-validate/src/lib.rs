@@ -37,6 +37,9 @@ pub enum ValidationError {
     UnknownGlobal(u32),
     UnknownMemory(u32),
     UnknownTable(u32),
+    UnknownTag(u32),
+    /// A tag's type has results. An exception carries its values as parameters only.
+    InvalidTagResult,
     UnknownType(u32),
     UnknownLabel(u32),
     ImmutableGlobal(u32),

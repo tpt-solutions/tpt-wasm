@@ -5,9 +5,11 @@
 
 use tpt_wasm_format::{
     ConstExpr, CustomSection, DataMode, DataSegment, Element, ElementInit, ElementMode, Export,
-    ExportDesc, Function, Global, Import, ImportDesc, Memory, Module, Table,
+    ExportDesc, Function, Global, Import, ImportDesc, Memory, Module, Table, Tag,
 };
-use tpt_wasm_types::{FunctionType, GlobalType, Limits, MemoryType, RefType, TableType, ValueType};
+use tpt_wasm_types::{
+    FunctionType, GlobalType, Limits, MemoryType, RefType, TableType, TagType, ValueType,
+};
 
 use super::EncodeError;
 
@@ -119,7 +121,33 @@ fn write_const_expr(expr: &ConstExpr, output: &mut Vec<u8>) -> Result<(), Encode
     Ok(())
 }
 
-fn write_import(import: &Import, output: &mut Vec<u8>) -> Result<(), EncodeError> {
+/// The index of a tag's type in the type section. A tag names its type by index, so the type must
+/// be there; the decoder reads it from there too.
+fn tag_type_index(tag_type: &TagType, types: &[FunctionType]) -> Result<u32, EncodeError> {
+    types
+        .iter()
+        .position(|function_type| *function_type == tag_type.function_type)
+        .map(|index| index as u32)
+        .ok_or(EncodeError::UnsupportedFeature(
+            "a tag type missing from the type section",
+        ))
+}
+
+fn write_tag_entry(
+    tag_type: &TagType,
+    types: &[FunctionType],
+    output: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
+    output.push(0x00); // the exception attribute
+    write_u32(tag_type_index(tag_type, types)?, output);
+    Ok(())
+}
+
+fn write_import(
+    import: &Import,
+    types: &[FunctionType],
+    output: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
     write_name(&import.module, output)?;
     write_name(&import.name, output)?;
     match &import.desc {
@@ -139,7 +167,10 @@ fn write_import(import: &Import, output: &mut Vec<u8>) -> Result<(), EncodeError
             output.push(0x03);
             write_global_type(*global_type, output)?;
         }
-        ImportDesc::Tag(_) => return Err(EncodeError::UnsupportedFeature("tag imports")),
+        ImportDesc::Tag(tag_type) => {
+            output.push(0x04);
+            write_tag_entry(tag_type, types, output)?;
+        }
     }
     Ok(())
 }
@@ -170,7 +201,10 @@ fn write_export(export: &Export, output: &mut Vec<u8>) -> Result<(), EncodeError
             output.push(0x03);
             write_u32(index, output);
         }
-        ExportDesc::Tag(_) => return Err(EncodeError::UnsupportedFeature("tag exports")),
+        ExportDesc::Tag(index) => {
+            output.push(0x04);
+            write_u32(index, output);
+        }
     }
     Ok(())
 }
@@ -291,10 +325,28 @@ fn write_types(types: &[FunctionType], output: &mut Vec<u8>) -> Result<(), Encod
     write_section(1, payload, output)
 }
 
-fn write_imports(imports: &[Import], output: &mut Vec<u8>) -> Result<(), EncodeError> {
+fn write_imports(
+    imports: &[Import],
+    types: &[FunctionType],
+    output: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
     let mut payload = Vec::new();
-    write_vector(imports, &mut payload, write_import)?;
+    write_vector(imports, &mut payload, |import, out| {
+        write_import(import, types, out)
+    })?;
     write_section(2, payload, output)
+}
+
+fn write_tags(
+    tags: &[Tag],
+    types: &[FunctionType],
+    output: &mut Vec<u8>,
+) -> Result<(), EncodeError> {
+    let mut payload = Vec::new();
+    write_vector(tags, &mut payload, |tag, out| {
+        write_tag_entry(&tag.tag_type, types, out)
+    })?;
+    write_section(13, payload, output)
 }
 
 fn write_functions(functions: &[Function], output: &mut Vec<u8>) -> Result<(), EncodeError> {
@@ -359,9 +411,6 @@ fn write_data_segments(data: &[DataSegment], output: &mut Vec<u8>) -> Result<(),
 /// The encoder preserves custom-section payloads but emits known sections in
 /// the standard order. It does not validate indices or instruction types.
 pub fn encode(module: &Module) -> Result<Vec<u8>, EncodeError> {
-    if !module.tags.is_empty() {
-        return Err(EncodeError::UnsupportedFeature("tags"));
-    }
     let mut output = Vec::from(*b"\0asm");
     output.extend_from_slice(&[1, 0, 0, 0]);
 
@@ -369,7 +418,7 @@ pub fn encode(module: &Module) -> Result<Vec<u8>, EncodeError> {
         write_types(&module.types, &mut output)?;
     }
     if !module.imports.is_empty() {
-        write_imports(&module.imports, &mut output)?;
+        write_imports(&module.imports, &module.types, &mut output)?;
     }
     if !module.functions.is_empty() {
         write_functions(&module.functions, &mut output)?;
@@ -379,6 +428,9 @@ pub fn encode(module: &Module) -> Result<Vec<u8>, EncodeError> {
     }
     if !module.memories.is_empty() {
         write_memories(&module.memories, &mut output)?;
+    }
+    if !module.tags.is_empty() {
+        write_tags(&module.tags, &module.types, &mut output)?;
     }
     if !module.globals.is_empty() {
         write_globals(&module.globals, &mut output)?;

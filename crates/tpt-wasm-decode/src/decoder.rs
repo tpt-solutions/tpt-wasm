@@ -8,9 +8,11 @@
 
 use tpt_wasm_format::{
     ConstExpr, CustomSection, DataMode, DataSegment, Element, ElementInit, ElementMode, Export,
-    ExportDesc, Function, Global, Import, ImportDesc, LocalDecl, Memory, Module, Table,
+    ExportDesc, Function, Global, Import, ImportDesc, LocalDecl, Memory, Module, Table, Tag,
 };
-use tpt_wasm_types::{FunctionType, GlobalType, Limits, MemoryType, RefType, TableType, ValueType};
+use tpt_wasm_types::{
+    FunctionType, GlobalType, Limits, MemoryType, RefType, TableType, TagType, ValueType,
+};
 
 use super::DecodeError;
 
@@ -311,7 +313,38 @@ fn decode_type_section(reader: &mut Reader<'_>) -> Result<Vec<FunctionType>, Dec
     reader.vector(function_type)
 }
 
-fn decode_import_section(reader: &mut Reader<'_>) -> Result<Vec<Import>, DecodeError> {
+/// Reads a tag's attribute and type index, and resolves the index against the type section. The
+/// only attribute the exception-handling proposal defines is `0x00`, an exception tag.
+fn tag_type(reader: &mut Reader<'_>, types: &[FunctionType]) -> Result<TagType, DecodeError> {
+    let attribute = reader.byte()?;
+    if attribute != 0x00 {
+        return Err(DecodeError::Custom(format!(
+            "unknown tag attribute {attribute:#x}"
+        )));
+    }
+    let index = reader.u32()?;
+    let function_type = types
+        .get(index as usize)
+        .cloned()
+        .ok_or_else(|| DecodeError::Custom(format!("tag type index {index} is out of range")))?;
+    Ok(TagType { function_type })
+}
+
+fn decode_tag_section(
+    reader: &mut Reader<'_>,
+    types: &[FunctionType],
+) -> Result<Vec<Tag>, DecodeError> {
+    reader.vector(|reader| {
+        Ok(Tag {
+            tag_type: tag_type(reader, types)?,
+        })
+    })
+}
+
+fn decode_import_section(
+    reader: &mut Reader<'_>,
+    types: &[FunctionType],
+) -> Result<Vec<Import>, DecodeError> {
     reader.vector(|reader| {
         let module = reader.name()?;
         let name = reader.name()?;
@@ -323,6 +356,7 @@ fn decode_import_section(reader: &mut Reader<'_>) -> Result<Vec<Import>, DecodeE
                 memory64: false,
             }),
             0x03 => ImportDesc::Global(global_type(reader)?),
+            0x04 => ImportDesc::Tag(tag_type(reader, types)?),
             byte => return Err(DecodeError::InvalidImportKind(byte)),
         };
         Ok(Import { module, name, desc })
@@ -384,6 +418,7 @@ fn decode_export_section(reader: &mut Reader<'_>) -> Result<Vec<Export>, DecodeE
             0x01 => ExportDesc::Table(reader.u32()?),
             0x02 => ExportDesc::Memory(reader.u32()?),
             0x03 => ExportDesc::Global(reader.u32()?),
+            0x04 => ExportDesc::Tag(reader.u32()?),
             byte => return Err(DecodeError::InvalidExportKind(byte)),
         };
         Ok(Export { name, desc })
@@ -503,13 +538,19 @@ fn element_kind(reader: &mut Reader<'_>) -> Result<(), DecodeError> {
     Ok(())
 }
 
-/// The position of a section in the required order. The data count section (12) comes after the element
+/// The position of a section in the required order. The tag section (13) comes after the memory
+/// section (5) and before the global section (6). The data count section (12) comes after the element
 /// section (9) and before the code section (10), and the data section (11) comes last.
 fn section_rank(id: u8) -> u8 {
     match id {
-        10 => 11,
-        11 => 12,
-        12 => 10,
+        13 => 6,
+        6 => 7,
+        7 => 8,
+        8 => 9,
+        9 => 10,
+        12 => 11,
+        10 => 12,
+        11 => 13,
         other => other,
     }
 }
@@ -646,7 +687,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
         let length = reader.u32()? as usize;
         let payload = reader.take(length)?;
         if id != 0 {
-            if id > 12 {
+            if id > 13 {
                 return Err(DecodeError::InvalidSectionId(id));
             }
             // The data count section sits between the element and code sections, so the order of
@@ -668,10 +709,11 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
                 .custom_sections
                 .push(custom.expect("custom section decoded")),
             1 => module.types = decode_type_section(&mut section)?,
-            2 => module.imports = decode_import_section(&mut section)?,
+            2 => module.imports = decode_import_section(&mut section, &module.types)?,
             3 => function_type_indices = decode_function_section(&mut section)?,
             4 => module.tables = decode_table_section(&mut section)?,
             5 => module.memories = decode_memory_section(&mut section)?,
+            13 => module.tags = decode_tag_section(&mut section, &module.types)?,
             6 => module.globals = decode_global_section(&mut section)?,
             7 => module.exports = decode_export_section(&mut section)?,
             8 => {
