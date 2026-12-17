@@ -1,41 +1,77 @@
 # tpt-wasm-cli
 
-The command-line interface for [TPT-Wasm](https://github.com/tpt-solutions/tpt-wasm). It
-builds a binary named `tpt-wasm`.
+The command-line interface for [TPT-Wasm](https://github.com/tpt-solutions/tpt-wasm). It builds a
+binary named `tpt-wasm`, a thin layer over the [`tpt-wasm`](../tpt-wasm) embedding API.
 
-> **Status: early.** The binary currently prints its version. The subcommands below are
-> planned for milestone M3 and are not yet implemented; the source carries a `TODO(M3)` marker
-> where they will go.
-
-## Planned subcommands
+## Commands
 
 | Command | Purpose |
 |---|---|
-| `tpt-wasm run` | Instantiate a module and call an export |
-| `tpt-wasm validate` | Decode and validate a module, and report the first error |
-| `tpt-wasm inspect` | Print a module's sections, imports, and exports |
-| `tpt-wasm diff` | Run a module on two engine modes and report any difference |
+| `tpt-wasm validate <module.wasm>` | Decode and validate a module. Reports the first error. |
+| `tpt-wasm inspect <module.wasm>` | Print a module's counts, imports and exports. Decodes only. |
+| `tpt-wasm run [--mode <mode>] <module.wasm> <export> [args...]` | Instantiate a module and call an export. Prints the results, one per line. |
+| `tpt-wasm diff <module.wasm> <export> [args...]` | Run the call on every engine mode and report any that disagree with Micro. |
+| `tpt-wasm --version` | Print the version. |
+
+Engine modes are `micro` (the default and reference), `baseline`, `optimizing` and `jit`.
+
+Arguments are typed with a prefix: `i32:5`, `i64:-3`, `f32:1.5`, `f64:2.0`. A bare `5` is refused,
+so the type is never guessed.
+
+## Examples
+
+```console
+$ tpt-wasm validate add.wasm
+add.wasm: valid
+
+$ tpt-wasm inspect add.wasm
+add.wasm
+  types 1  functions 1  tables 0  memories 0  globals 0  start none
+imports (0)
+exports (1)
+  add  func 0
+
+$ tpt-wasm run add.wasm add i32:2 i32:3
+i32:5
+
+$ tpt-wasm run --mode jit sum.wasm sum i32:100
+i32:5050
+
+$ tpt-wasm diff sum.wasm sum i32:100
+Micro: i32:5050
+Baseline: i32:5050
+Optimizing: i32:5050
+Jit: i32:5050
+all 4 modes agree
+```
+
+`diff` exits with status 1 and names the disagreeing modes if any of them returns a different
+result, including a different error. That is the check the project's central invariant asks for:
+every mode must agree with the Micro interpreter.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | Success. For `diff`, every mode agreed. |
+| 1 | The module could not be read, decoded or validated, the export failed, or `diff` found a disagreement. |
+| 2 | The command line is wrong. The usage text is printed to standard error. |
+
+## Limits
+
+- `run` and `diff` take numeric arguments only. Reference-typed and `v128` arguments are not yet
+  accepted.
+- `run` uses the default configuration. It gives no capabilities to the module, so a module that
+  imports host functions is refused at instantiation.
+- Text-format (`.wat`) input is not accepted. Convert with a WebAssembly toolchain first.
 
 ## Building
 
-The crate is part of the workspace and is not yet published:
-
 ```sh
-cargo run -p tpt-wasm-cli
+cargo build -p tpt-wasm-cli --release
 ```
 
-## Current behaviour
-
-```console
-$ tpt-wasm
-tpt-wasm 0.1.0
-```
-
-Until the subcommands land, use the library through [`tpt-wasm`](https://docs.rs/tpt-wasm).
-
-## Dependencies
-
-- `tpt-wasm` (the embedding API)
+The binary is at `target/release/tpt-wasm`.
 
 ## Safety
 

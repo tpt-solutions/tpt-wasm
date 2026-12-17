@@ -159,7 +159,7 @@ The facade does not re-export the compiler crates, the formal model, or the veri
 | Native code (`Jit` mode) | A subset of the IR compiles to x86-64, AArch64, and RISC-V 64 machine code; everything else runs on the baseline |
 | WASI | A capability-backed Preview 1 core with an in-memory filesystem. It is **not** a complete WASI ABI |
 | Component Model | Partial, in `tpt-wasm-component`: scalar, string, record, list, option, variant, and result types on the interpreter |
-| Command-line tool | Not yet implemented; `tpt-wasm-cli` prints its version only |
+| Command-line tool | `tpt-wasm validate`, `inspect`, `run` and `diff` over the embedding API; numeric arguments only |
 
 ## Safety
 
@@ -171,9 +171,14 @@ know where it is:
 - **`tpt-wasm-runtime`** has `unsafe` code in its Windows native-cache access checks, which call
   the Windows security API.
 
-The facade builds the runtime with its default features, so the native tier is included. The
-facade does not forward a feature switch, so to build without the native tier depend on
-`tpt-wasm-runtime` directly with `default-features = false`.
+The native tier is included by default. It is the facade's `jit` feature, so to build without it:
+
+```toml
+[dependencies]
+tpt-wasm = { git = "https://github.com/tpt-solutions/tpt-wasm", default-features = false }
+```
+
+With the feature off, `EngineMode::Jit` is refused and the JIT and AOT crates are not compiled.
 
 The rest of the execution path, the decoder, validator, interpreter, host, capability, and
 resource crates, contains no `unsafe` code. The workspace checks this with
@@ -205,7 +210,7 @@ resource crates, contains no `unsafe` code. The workspace checks this with
 | [`tpt-wasm-verify`](https://docs.rs/tpt-wasm-verify) | Verification ladder and projections |
 | [`tpt-wasm-spec`](https://docs.rs/tpt-wasm-spec) | Official spec test harness (test only) |
 | [`tpt-wasm-oracle`](https://docs.rs/tpt-wasm-oracle) | Differential oracle for fuzzing (not published) |
-| [`tpt-wasm-cli`](https://docs.rs/tpt-wasm-cli) | Command-line tool (early) |
+| [`tpt-wasm-cli`](https://docs.rs/tpt-wasm-cli) | Command-line tool: validate, inspect, run, diff |
 
 The embedding API does not depend on compiler internals or on the formal verification crates.
 

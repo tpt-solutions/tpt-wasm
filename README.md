@@ -53,6 +53,33 @@ executable semantic core, capability-oriented host, formal verification layer, a
 > There is one meaning of a WebAssembly program, expressed formally and embodied by the
 > Micro Interpreter. Every optimized implementation must preserve that meaning.
 
+## Getting started
+
+TPT-Wasm is not yet on crates.io. Depend on it from git:
+
+```toml
+[dependencies]
+tpt-wasm = { git = "https://github.com/tpt-solutions/tpt-wasm" }
+```
+
+Then run the examples from a clone of this repository:
+
+```sh
+cargo run -p tpt-wasm --example add           # one export, one call
+cargo run -p tpt-wasm --example engine_modes  # one module on every engine mode, results compared
+```
+
+The `tpt-wasm` command-line tool validates, inspects, runs and diffs modules:
+
+```sh
+cargo run -p tpt-wasm-cli -- validate module.wasm
+cargo run -p tpt-wasm-cli -- run --mode jit module.wasm add i32:2 i32:3
+cargo run -p tpt-wasm-cli -- diff module.wasm add i32:2 i32:3   # fails if any engine mode disagrees
+```
+
+The full walkthrough, including engine modes and capabilities, is in
+[docs/getting-started.md](docs/getting-started.md).
+
 ## Status
 
 **Architecture / greenfield implementation.** Targeting WebAssembly Core 3.0.
