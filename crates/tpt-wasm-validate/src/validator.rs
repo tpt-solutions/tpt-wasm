@@ -6,7 +6,9 @@
 use std::collections::HashSet;
 
 use tpt_wasm_format::{ElementInit, ExportDesc, ImportDesc, Module};
-use tpt_wasm_types::{FunctionType, GlobalType, Limits, RefType, TableType, ValueType};
+use tpt_wasm_types::{
+    FunctionType, GlobalType, Limits, RefType, TableType, TypeIdentity, ValueType,
+};
 
 use super::{body, ValidationError};
 
@@ -218,7 +220,7 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
         .map(|element| element.element_type)
         .collect();
     let types = module.types.clone();
-    let canonical = canonical_indices(&types);
+    let canonical = canonical_indices(&types, &module.type_identities);
     let mut context = ModuleContext {
         data_count: module.data_count,
         elem_types,
@@ -235,13 +237,17 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
     Ok(context)
 }
 
-/// The first index of each type's structure: `canonical[i]` is the least `j` with `types[j] ==
-/// types[i]`. Recursive types are not represented, so this compares the declared structure as written.
-fn canonical_indices(types: &[FunctionType]) -> Vec<u32> {
+/// The first index of each type's identity: `canonical[i]` is the least `j` with the same structure
+/// and the same identity as `types[i]`. A type in a `rec` group of several is only ever its own
+/// canonical index, because its identity is its position in the group. Recursive references inside a
+/// group are not represented, so the structure compared is the declared one.
+fn canonical_indices(types: &[FunctionType], identities: &[TypeIdentity]) -> Vec<u32> {
+    let default = TypeIdentity::Structural;
+    let identity = |index: usize| identities.get(index).unwrap_or(&default);
     (0..types.len())
         .map(|index| {
             (0..=index)
-                .find(|other| types[*other] == types[index])
+                .find(|other| types[*other] == types[index] && identity(*other) == identity(index))
                 .unwrap_or(index) as u32
         })
         .collect()

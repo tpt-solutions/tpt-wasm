@@ -232,6 +232,7 @@ fn module(body: Vec<u8>) -> Module {
 fn module_with(ty: &FunctionType, body: Vec<u8>) -> Module {
     Module {
         types: vec![ty.clone()],
+        type_identities: vec![Default::default()],
         imports: Vec::new(),
         functions: vec![tpt_wasm_format::Function {
             type_index: 0,

@@ -6,7 +6,9 @@
 use tpt_wasm_format::{
     ConstExpr, Export, ExportDesc, Function, Global, Import, ImportDesc, Module, Tag,
 };
-use tpt_wasm_types::{FunctionType, GlobalType, ReferenceType, ResultType, TagType, ValueType};
+use tpt_wasm_types::{
+    FunctionType, GlobalType, ReferenceType, ResultType, TagType, TypeIdentity, ValueType,
+};
 
 use super::{validate, ValidationError};
 
@@ -450,6 +452,7 @@ fn a_defined_tag_with_parameters_and_no_results_is_accepted() {
         tags: vec![Tag {
             tag_type: TagType {
                 function_type: function_type(vec![ValueType::I32], Vec::new()),
+                identity: TypeIdentity::Structural,
             },
         }],
         exports: vec![Export {
@@ -468,6 +471,7 @@ fn a_defined_tag_with_a_result_is_rejected() {
         tags: vec![Tag {
             tag_type: TagType {
                 function_type: function_type(Vec::new(), vec![ValueType::I32]),
+                identity: TypeIdentity::Structural,
             },
         }],
         ..Module::default()
@@ -484,6 +488,7 @@ fn an_imported_tag_with_a_result_is_rejected() {
             name: "exc".into(),
             desc: ImportDesc::Tag(TagType {
                 function_type: function_type(Vec::new(), vec![ValueType::I64]),
+                identity: TypeIdentity::Structural,
             }),
         }],
         ..Module::default()

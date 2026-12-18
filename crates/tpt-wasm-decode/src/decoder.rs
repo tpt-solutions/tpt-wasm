@@ -11,7 +11,8 @@ use tpt_wasm_format::{
     ExportDesc, Function, Global, Import, ImportDesc, LocalDecl, Memory, Module, Table, Tag,
 };
 use tpt_wasm_types::{
-    FunctionType, GlobalType, Limits, MemoryType, RefType, TableType, TagType, ValueType,
+    FunctionType, GlobalType, Limits, MemoryType, RefType, TableType, TagType, TypeIdentity,
+    ValueType,
 };
 
 use super::DecodeError;
@@ -280,6 +281,11 @@ fn function_type(reader: &mut Reader<'_>) -> Result<FunctionType, DecodeError> {
     if reader.byte()? != 0x60 {
         return Err(DecodeError::InvalidTypeForm);
     }
+    function_type_after_marker(reader)
+}
+
+/// A function type whose `0x60` marker has already been read.
+fn function_type_after_marker(reader: &mut Reader<'_>) -> Result<FunctionType, DecodeError> {
     Ok(FunctionType {
         params: tpt_wasm_types::ResultType(reader.vector(value_type)?),
         results: tpt_wasm_types::ResultType(reader.vector(value_type)?),
@@ -324,13 +330,49 @@ fn const_expr(reader: &mut Reader<'_>) -> Result<ConstExpr, DecodeError> {
     }
 }
 
-fn decode_type_section(reader: &mut Reader<'_>) -> Result<Vec<FunctionType>, DecodeError> {
-    reader.vector(function_type)
+/// The type section: each entry is one function type, or a `rec` group (`0x4e`) of several. The
+/// group's types take consecutive indices. A recursive reference between them is not represented, which
+/// the function types here do not need, but each member keeps its position in the group, which is what
+/// makes it a distinct type.
+fn decode_type_section(
+    reader: &mut Reader<'_>,
+) -> Result<(Vec<FunctionType>, Vec<TypeIdentity>), DecodeError> {
+    let entries = reader.vector(|reader| match reader.byte()? {
+        0x4e => {
+            let group = reader.vector(function_type)?;
+            let members = group.len() > 1;
+            Ok(group
+                .iter()
+                .enumerate()
+                .map(|(position, function_type)| {
+                    let identity = if members {
+                        TypeIdentity::Recursive {
+                            group: group.clone(),
+                            position: position as u32,
+                        }
+                    } else {
+                        TypeIdentity::Structural
+                    };
+                    (function_type.clone(), identity)
+                })
+                .collect::<Vec<_>>())
+        }
+        0x60 => Ok(vec![(
+            function_type_after_marker(reader)?,
+            TypeIdentity::Structural,
+        )]),
+        _ => Err(DecodeError::InvalidTypeForm),
+    })?;
+    Ok(entries.into_iter().flatten().unzip())
 }
 
 /// Reads a tag's attribute and type index, and resolves the index against the type section. The
 /// only attribute the exception-handling proposal defines is `0x00`, an exception tag.
-fn tag_type(reader: &mut Reader<'_>, types: &[FunctionType]) -> Result<TagType, DecodeError> {
+fn tag_type(
+    reader: &mut Reader<'_>,
+    types: &[FunctionType],
+    identities: &[TypeIdentity],
+) -> Result<TagType, DecodeError> {
     let attribute = reader.byte()?;
     if attribute != 0x00 {
         return Err(DecodeError::Custom(format!(
@@ -342,16 +384,21 @@ fn tag_type(reader: &mut Reader<'_>, types: &[FunctionType]) -> Result<TagType, 
         .get(index as usize)
         .cloned()
         .ok_or_else(|| DecodeError::Custom(format!("tag type index {index} is out of range")))?;
-    Ok(TagType { function_type })
+    let identity = identities.get(index as usize).cloned().unwrap_or_default();
+    Ok(TagType {
+        function_type,
+        identity,
+    })
 }
 
 fn decode_tag_section(
     reader: &mut Reader<'_>,
     types: &[FunctionType],
+    identities: &[TypeIdentity],
 ) -> Result<Vec<Tag>, DecodeError> {
     reader.vector(|reader| {
         Ok(Tag {
-            tag_type: tag_type(reader, types)?,
+            tag_type: tag_type(reader, types, identities)?,
         })
     })
 }
@@ -359,6 +406,7 @@ fn decode_tag_section(
 fn decode_import_section(
     reader: &mut Reader<'_>,
     types: &[FunctionType],
+    identities: &[TypeIdentity],
 ) -> Result<Vec<Import>, DecodeError> {
     reader.vector(|reader| {
         let module = reader.name()?;
@@ -371,7 +419,7 @@ fn decode_import_section(
                 memory64: false,
             }),
             0x03 => ImportDesc::Global(global_type(reader)?),
-            0x04 => ImportDesc::Tag(tag_type(reader, types)?),
+            0x04 => ImportDesc::Tag(tag_type(reader, types, identities)?),
             byte => return Err(DecodeError::InvalidImportKind(byte)),
         };
         Ok(Import { module, name, desc })
@@ -723,12 +771,18 @@ pub fn decode(bytes: &[u8]) -> Result<Module, DecodeError> {
             0 => module
                 .custom_sections
                 .push(custom.expect("custom section decoded")),
-            1 => module.types = decode_type_section(&mut section)?,
-            2 => module.imports = decode_import_section(&mut section, &module.types)?,
+            1 => (module.types, module.type_identities) = decode_type_section(&mut section)?,
+            2 => {
+                module.imports =
+                    decode_import_section(&mut section, &module.types, &module.type_identities)?
+            }
             3 => function_type_indices = decode_function_section(&mut section)?,
             4 => module.tables = decode_table_section(&mut section)?,
             5 => module.memories = decode_memory_section(&mut section)?,
-            13 => module.tags = decode_tag_section(&mut section, &module.types)?,
+            13 => {
+                module.tags =
+                    decode_tag_section(&mut section, &module.types, &module.type_identities)?
+            }
             6 => module.globals = decode_global_section(&mut section)?,
             7 => module.exports = decode_export_section(&mut section)?,
             8 => {

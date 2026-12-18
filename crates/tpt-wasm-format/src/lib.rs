@@ -10,13 +10,15 @@
 pub mod debug_line;
 
 use tpt_wasm_types::{
-    FunctionType, GlobalType, MemoryType, RefType, TableType, TagType, ValueType,
+    FunctionType, GlobalType, MemoryType, RefType, TableType, TagType, TypeIdentity, ValueType,
 };
 
 /// A decoded WebAssembly module (structural representation).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Module {
     pub types: Vec<FunctionType>,
+    /// The identity of each entry of `types`, in the same order.
+    pub type_identities: Vec<TypeIdentity>,
     pub imports: Vec<Import>,
     pub functions: Vec<Function>,
     pub tables: Vec<Table>,

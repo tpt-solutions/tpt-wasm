@@ -9,7 +9,7 @@ use tpt_wasm_format::{
 };
 use tpt_wasm_types::{
     FunctionType, GlobalType, Limits, MemoryType, RefType, ResultType, TableType, TagType,
-    ValueType,
+    TypeIdentity, ValueType,
 };
 
 use super::{decode, encode, DecodeError};
@@ -41,6 +41,7 @@ fn const_i32(value: i32) -> ConstExpr {
 fn sample_module() -> Module {
     Module {
         types: vec![function_type(Vec::new(), vec![ValueType::I32])],
+        type_identities: vec![TypeIdentity::Structural],
         imports: vec![Import {
             module: "env".into(),
             name: "answer".into(),
@@ -349,16 +350,19 @@ fn tagged_module() -> Module {
     let int_tag = function_type(vec![ValueType::I32], Vec::new());
     Module {
         types: vec![int_tag.clone()],
+        type_identities: vec![TypeIdentity::Structural],
         imports: vec![Import {
             module: "host".into(),
             name: "exc".into(),
             desc: ImportDesc::Tag(TagType {
                 function_type: int_tag.clone(),
+                identity: TypeIdentity::Structural,
             }),
         }],
         tags: vec![Tag {
             tag_type: TagType {
                 function_type: int_tag,
+                identity: TypeIdentity::Structural,
             },
         }],
         exports: vec![Export {

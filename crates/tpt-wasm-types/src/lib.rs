@@ -111,6 +111,25 @@ pub struct TableType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagType {
     pub function_type: FunctionType,
+    /// Which declared type `function_type` is, which decides whether two tags agree.
+    pub identity: TypeIdentity,
+}
+
+/// The identity of a declared function type.
+///
+/// A type declared in a `rec` group of more than one type is distinct from every other type, even one
+/// with the same structure. Two tags therefore agree only when their groups and positions agree. Any
+/// other type is identified by its structure alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TypeIdentity {
+    /// Identified by its structure.
+    #[default]
+    Structural,
+    /// The `position`th type of a `rec` group, which is the whole group.
+    Recursive {
+        group: Vec<FunctionType>,
+        position: u32,
+    },
 }
 
 /// A WebAssembly limit (min/optional max).

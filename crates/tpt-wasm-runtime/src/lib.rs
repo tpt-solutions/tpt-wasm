@@ -1683,11 +1683,15 @@ fn instantiate_module(
                     return Err(incompatible(import, "definition is not a tag"));
                 }
                 same_context(&context, export)?;
-                let actual = store.tag(export.address)?.function_type.clone();
-                if actual != expected.function_type {
+                let instance = store.tag(export.address)?;
+                // A tag agrees with its import when both the structure and the declared identity do.
+                // Two types from one `rec` group of several are distinct, even when their structure is equal.
+                if instance.function_type != expected.function_type
+                    || instance.identity != expected.identity
+                {
                     return Err(incompatible(
                         import,
-                        format!("expected {expected:?}, got {actual:?}"),
+                        format!("expected {expected:?}, got {:?}", instance.function_type),
                     ));
                 }
                 tag_addrs.push(export.address);
@@ -1698,7 +1702,7 @@ fn instantiate_module(
     // A module's own tags are new in this store: each is a distinct tag, so an exception thrown
     // under one is caught only by a clause that names that same tag.
     for tag in &module.tags {
-        tag_addrs.push(store.add_tag(tag.tag_type.function_type.clone()));
+        tag_addrs.push(store.add_tag(tag.tag_type.clone()));
     }
 
     for table in &module.tables {

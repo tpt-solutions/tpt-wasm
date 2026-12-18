@@ -6,7 +6,8 @@
 use std::fmt;
 
 use tpt_wasm_types::{
-    FunctionType, GlobalType, RefType, RefValue, ResourceLimits, Value, ValueType,
+    FunctionType, GlobalType, RefType, RefValue, ResourceLimits, TagType, TypeIdentity, Value,
+    ValueType,
 };
 
 pub const WASM_PAGE_SIZE: usize = 65_536;
@@ -88,9 +89,12 @@ impl Store {
     }
 
     /// Allocate a tag of the given type, returning its store address.
-    pub fn add_tag(&mut self, function_type: FunctionType) -> u32 {
+    pub fn add_tag(&mut self, tag: TagType) -> u32 {
         let address = self.tags.len() as u32;
-        self.tags.push(TagInstance { function_type });
+        self.tags.push(TagInstance {
+            function_type: tag.function_type,
+            identity: tag.identity,
+        });
         address
     }
 
@@ -648,6 +652,8 @@ pub struct HostFuncInstance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagInstance {
     pub function_type: FunctionType,
+    /// The identity of the type the tag was declared with, which decides whether an import agrees.
+    pub identity: TypeIdentity,
 }
 
 /// A thrown exception: the tag it was thrown under, and the values it carries.

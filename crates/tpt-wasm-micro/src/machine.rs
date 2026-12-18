@@ -2588,8 +2588,8 @@ mod tests {
     use crate::instr::{decode_body, BlockType, Instr, MemArg};
     use crate::store::{Instance, Store, StoreError};
     use tpt_wasm_types::{
-        FunctionType, GlobalType, RefType, RefValue, ResourceLimits, ResultType, Trap, Value,
-        ValueType,
+        FunctionType, GlobalType, RefType, RefValue, ResourceLimits, ResultType, TagType, Trap,
+        Value, ValueType,
     };
 
     fn machine_with_frame(instrs: Vec<Instr>, locals: Vec<Value>, return_arity: usize) -> Machine {
@@ -3282,7 +3282,15 @@ mod tests {
     /// A store with one instance whose tags are the given types, in order.
     fn store_with_tags(tags: &[FunctionType]) -> Store {
         let mut store = Store::default();
-        let tag_addrs = tags.iter().map(|tag| store.add_tag(tag.clone())).collect();
+        let tag_addrs = tags
+            .iter()
+            .map(|tag| {
+                store.add_tag(TagType {
+                    function_type: tag.clone(),
+                    identity: Default::default(),
+                })
+            })
+            .collect();
         store
             .add_instance(Instance {
                 module_types: Vec::new(),
