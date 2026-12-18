@@ -525,6 +525,14 @@ pub(crate) fn read_block_type(
     reader: &mut BodyReader<'_>,
     types: &[FunctionType],
 ) -> Result<(Vec<ValueType>, Vec<ValueType>), LoweringError> {
+    // A typed reference result, `(ref null ht)` or `(ref ht)`: its marker byte, then the heap type.
+    if matches!(reader.peek(), Some(0x63 | 0x64)) {
+        reader.byte()?;
+        return Ok((
+            Vec::new(),
+            vec![ValueType::Ref(read_heap_reference(reader)?)],
+        ));
+    }
     let value = reader.i64()?;
     let result = match value {
         // The empty block type, `0x40`, has no parameters and no results.
@@ -1434,7 +1442,7 @@ fn lower_body(
                 lower_binary(opcode, state, builder)?
             }
             0xd0 => {
-                let reference_type = read_reference_type(reader.byte()?)?;
+                let reference_type = read_heap_reference(reader)?;
                 let result = state.allocate(ValueType::Ref(reference_type))?;
                 builder.push(IrInstr::RefNull {
                     result,
@@ -1543,7 +1551,7 @@ fn skip_immediates(opcode: u8, reader: &mut BodyReader<'_>) -> Result<(), Loweri
         }
         // `ref.null` carries one byte.
         0xd0 => {
-            reader.byte()?;
+            reader.i64()?;
         }
         0x41 => {
             reader.i32()?;
@@ -1562,15 +1570,18 @@ fn skip_immediates(opcode: u8, reader: &mut BodyReader<'_>) -> Result<(), Loweri
     Ok(())
 }
 
-/// Read a reference type immediate: `funcref` is 0x70 and `externref` is 0x6f.
-fn read_reference_type(byte: u8) -> Result<ReferenceType, LoweringError> {
-    match byte {
-        0x70 => Ok(ReferenceType::FuncRef),
-        0x6f => Ok(ReferenceType::ExternRef),
+/// Read the heap type `ref.null` takes. A type index names a function type, and a typed function
+/// reference is a function reference at run time, so it lowers as `funcref`.
+fn read_heap_reference(reader: &mut BodyReader<'_>) -> Result<ReferenceType, LoweringError> {
+    match reader.i64()? {
+        -16 => Ok(ReferenceType::FuncRef),
+        -17 => Ok(ReferenceType::ExternRef),
+        index if index >= 0 => Ok(ReferenceType::FuncRef),
         _ => Err(LoweringError::UnsupportedFeature("reference type")),
     }
 }
 
+/// Read a reference type immediate: `funcref` is 0x70 and `externref` is 0x6f.
 /// Map a load opcode to its width, signedness, and result type.
 fn load_operation(opcode: u8) -> Option<MemoryLoad> {
     Some(match opcode {
@@ -1791,8 +1802,9 @@ fn read_table_init_expr(expr: &tpt_wasm_format::ConstExpr) -> Result<Option<u32>
     let mut reader = BodyReader::new(&expr.0);
     let entry = match reader.byte()? {
         // `ref.null t`, which initializes the slot to null.
-        0xd0 => match reader.byte()? {
-            0x70 | 0x6f => None,
+        0xd0 => match reader.i64()? {
+            -16 | -17 => None,
+            index if index >= 0 => None,
             _ => return Err(LoweringError::UnsupportedFeature("element initializer")),
         },
         0xd2 => Some(reader.u32()?),
@@ -2498,6 +2510,11 @@ pub(crate) struct BodyReader<'a> {
 }
 
 impl<'a> BodyReader<'a> {
+    /// The next byte, without consuming it.
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.position).copied()
+    }
+
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, position: 0 }
     }

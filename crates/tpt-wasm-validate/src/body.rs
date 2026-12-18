@@ -203,6 +203,39 @@ fn pop_reference(
     }
 }
 
+/// Whether a sequence of values of types `actual` may be used where `expected` is wanted: the same
+/// length, with each value a subtype of the one expected in its place.
+fn types_are_subtypes(actual: &[ValueType], expected: &[ValueType]) -> bool {
+    actual.len() == expected.len()
+        && actual
+            .iter()
+            .zip(expected)
+            .all(|(actual, expected)| is_subtype(*actual, *expected))
+}
+
+/// Whether a value of type `actual` may be used where `expected` is wanted.
+///
+/// Equal types always match. Typed function references also have the subtypes of the spec: a
+/// non-null reference may be used where a nullable one of the same type is wanted, and every
+/// function reference may be used where `funcref` is wanted.
+pub(crate) fn is_subtype(actual: ValueType, expected: ValueType) -> bool {
+    match (actual, expected) {
+        (actual, expected) if actual == expected => true,
+        (
+            ValueType::Ref(RefType::Typed {
+                index: actual,
+                nullable: actual_nullable,
+            }),
+            ValueType::Ref(RefType::Typed {
+                index: expected,
+                nullable: expected_nullable,
+            }),
+        ) => actual == expected && (expected_nullable || !actual_nullable),
+        (ValueType::Ref(RefType::Typed { .. }), ValueType::Ref(RefType::FuncRef)) => true,
+        _ => false,
+    }
+}
+
 fn pop_value(
     stack: &mut Vec<Option<ValueType>>,
     controls: &[ControlFrame],
@@ -219,7 +252,7 @@ fn pop_value(
     }
     let actual = stack.pop().ok_or(ValidationError::StackUnderflow)?;
     if let (Some(expected), Some(actual)) = (expected, actual) {
-        if expected != actual {
+        if !is_subtype(actual, expected) {
             return Err(mismatch(expected, Some(actual)));
         }
     }
@@ -284,6 +317,15 @@ fn block_signature(
             params: Vec::new(),
             results: block_type(reader)?,
         }),
+        // A typed reference result: `(ref null ht)` or `(ref ht)`, after its marker byte.
+        Some(marker @ (0x63 | 0x64)) => {
+            reader.byte()?;
+            let reference = heap_type_as(reader, module, marker == 0x63)?;
+            Ok(BlockSignature {
+                params: Vec::new(),
+                results: vec![ValueType::Ref(reference)],
+            })
+        }
         _ => {
             let index =
                 u32::try_from(reader.i64()?).map_err(|_| ValidationError::InvalidBlockType)?;
@@ -615,7 +657,12 @@ fn control_instruction(
                 labels.push(label_types(controls, reader.u32()?)?);
             }
             let default = label_types(controls, reader.u32()?)?;
-            if labels.iter().any(|types| types != &default) {
+            // The values a table takes are the default label's, so each label must accept them: the
+            // default's types must be subtypes of every label's.
+            if labels
+                .iter()
+                .any(|types| !types_are_subtypes(&default, types))
+            {
                 return Err(ValidationError::InvalidBranchTypes);
             }
             pop_values(stack, controls, &default)?;
@@ -689,7 +736,8 @@ fn exception_instruction(
                     _ => return Err(ValidationError::InvalidBody("unknown catch kind".into())),
                 };
                 let label = reader.u32()?;
-                if label_types(controls, label)? != expected {
+                // The clause's values are handed to the label, so they must be subtypes of its types.
+                if !types_are_subtypes(&expected, &label_types(controls, label)?) {
                     return Err(ValidationError::InvalidBranchTypes);
                 }
             }
@@ -810,7 +858,7 @@ fn table_type(module: &ModuleContext, index: u32) -> Result<RefType, ValidationE
 }
 
 fn require_same_kind(expected: RefType, actual: RefType) -> Result<(), ValidationError> {
-    if expected == actual {
+    if is_subtype(ValueType::Ref(actual), ValueType::Ref(expected)) {
         Ok(())
     } else {
         Err(ValidationError::TypeMismatch {
@@ -977,22 +1025,56 @@ fn check_tail_results(
     let function = controls.first().ok_or(ValidationError::InvalidBody(
         "missing function frame".into(),
     ))?;
-    if function.end_types.as_slice() != results {
+    // The callee's results must be subtypes of the function's own, position by position: a tail call
+    // may hand back a more specific reference than the function declares.
+    let expected = function.end_types.as_slice();
+    if expected.len() != results.len()
+        || !results
+            .iter()
+            .zip(expected)
+            .all(|(actual, wanted)| is_subtype(*actual, *wanted))
+    {
         return Err(ValidationError::InvalidBody(
-            "a tail call's results differ from the function's results".into(),
+            "a tail call's results do not match the function's results".into(),
         ));
     }
     Ok(())
 }
 
-/// Read a reference type immediate: `funcref` is 0x70 and `externref` is 0x6f.
-fn reference_type(reader: &mut Reader<'_>) -> Result<RefType, ValidationError> {
-    match reader.byte()? {
-        0x70 => Ok(RefType::FuncRef),
-        0x6f => Ok(RefType::ExternRef),
-        0x69 => Ok(RefType::ExnRef),
+/// The heap type `ref.null` takes: `func`, `extern` or `exn`, or a type index, which names a function
+/// type the module declares. A `ref.null` is nullable.
+pub(crate) fn heap_type(
+    reader: &mut Reader<'_>,
+    module: &ModuleContext,
+) -> Result<RefType, ValidationError> {
+    heap_type_as(reader, module, true)
+}
+
+/// A heap type read as the reference type it names, nullable or not. A type index is canonicalized, so
+/// equal function types are one type.
+fn heap_type_as(
+    reader: &mut Reader<'_>,
+    module: &ModuleContext,
+    nullable: bool,
+) -> Result<RefType, ValidationError> {
+    let value = reader.i64()?;
+    match value {
+        -16 => Ok(RefType::FuncRef),
+        -17 => Ok(RefType::ExternRef),
+        -23 => Ok(RefType::ExnRef),
+        index if index >= 0 => {
+            let index = u32::try_from(index).map_err(|_| ValidationError::UnknownType(u32::MAX))?;
+            let canonical = *module
+                .canonical
+                .get(index as usize)
+                .ok_or(ValidationError::UnknownType(index))?;
+            Ok(RefType::Typed {
+                index: canonical,
+                nullable,
+            })
+        }
         other => Err(ValidationError::InvalidBody(format!(
-            "invalid reference type {other:#04x}"
+            "invalid heap type {other}"
         ))),
     }
 }
@@ -1007,7 +1089,7 @@ fn reference_instruction(
 ) -> Result<(), ValidationError> {
     match opcode {
         0xd0 => {
-            push_value(stack, ValueType::Ref(reference_type(reader)?));
+            push_value(stack, ValueType::Ref(heap_type(reader, module)?));
         }
         0xd1 => {
             // Either reference kind is accepted, so only the reference-ness of
@@ -1025,7 +1107,20 @@ fn reference_instruction(
             if !module.declared_functions.contains(&index) {
                 return Err(ValidationError::UndeclaredFunctionReference(index));
             }
-            push_value(stack, ValueType::Ref(RefType::FuncRef));
+            // A reference to a function is a non-null reference to that function's type.
+            let function_type = function_type(index, module)?;
+            let type_index = module
+                .types
+                .iter()
+                .position(|declared| declared == function_type)
+                .ok_or(ValidationError::UnknownType(index))? as u32;
+            push_value(
+                stack,
+                ValueType::Ref(RefType::Typed {
+                    index: type_index,
+                    nullable: false,
+                }),
+            );
         }
         _ => return Err(ValidationError::InvalidInstruction(opcode)),
     }

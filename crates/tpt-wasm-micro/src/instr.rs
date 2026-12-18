@@ -522,7 +522,7 @@ fn decode_instruction(reader: &mut BodyReader<'_>) -> Result<Instr, InstrDecodeE
         0x13 => Instr::ReturnCallIndirect(reader.u32()?, reader.u32()?),
         0x25 => Instr::TableGet(reader.u32()?),
         0x26 => Instr::TableSet(reader.u32()?),
-        0xd0 => Instr::RefNull(decode_ref_type(reader.byte()?)?),
+        0xd0 => Instr::RefNull(decode_heap_type(reader)?),
         0xd1 => Instr::RefIsNull,
         0xd2 => Instr::RefFunc(reader.u32()?),
         0x1a => Instr::Drop,
@@ -557,6 +557,11 @@ fn decode_instruction(reader: &mut BodyReader<'_>) -> Result<Instr, InstrDecodeE
 }
 
 fn decode_block_type(reader: &mut BodyReader<'_>) -> Result<BlockType, InstrDecodeError> {
+    // A typed reference result, `(ref null ht)` or `(ref ht)`: its marker byte, then the heap type.
+    if matches!(reader.peek()?, 0x63 | 0x64) {
+        reader.byte()?;
+        return Ok(BlockType::Value(ValueType::Ref(decode_heap_type(reader)?)));
+    }
     // Anything other than a single-byte block type is a type index, a non-negative s33.
     if !matches!(
         reader.peek()?,
@@ -580,12 +585,16 @@ fn decode_block_type(reader: &mut BodyReader<'_>) -> Result<BlockType, InstrDeco
     }
 }
 
-fn decode_ref_type(byte: u8) -> Result<RefType, InstrDecodeError> {
-    match byte {
-        0x70 => Ok(RefType::FuncRef),
-        0x6f => Ok(RefType::ExternRef),
-        0x69 => Ok(RefType::ExnRef),
-        _ => Err(InstrDecodeError::InvalidReferenceType(byte)),
+/// The heap type `ref.null` takes: `func`, `extern` or `exn`, or a type index. The validator has
+/// checked the index, and a typed function reference is a function reference at run time, so an index
+/// reads as `funcref`.
+fn decode_heap_type(reader: &mut BodyReader<'_>) -> Result<RefType, InstrDecodeError> {
+    match reader.i64()? {
+        -16 => Ok(RefType::FuncRef),
+        -17 => Ok(RefType::ExternRef),
+        -23 => Ok(RefType::ExnRef),
+        index if index >= 0 => Ok(RefType::FuncRef),
+        other => Err(InstrDecodeError::InvalidReferenceType(other as u8)),
     }
 }
 

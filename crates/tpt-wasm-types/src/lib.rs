@@ -48,6 +48,27 @@ pub enum ReferenceType {
     ExternRef,
     /// `exnref`, the reference to a caught exception that `throw_ref` rethrows.
     ExnRef,
+    /// A typed function reference, `(ref null $t)` or `(ref $t)`, to the function type at `index`.
+    ///
+    /// Only the validator tells it apart from `funcref`: at run time a typed function reference is a
+    /// function reference, and [`ReferenceType::erased`] gives the form the runtime and the IR use.
+    Typed {
+        index: u32,
+        nullable: bool,
+    },
+}
+
+impl ReferenceType {
+    /// The run-time form of this reference type: a typed function reference is a function reference.
+    ///
+    /// A null typed reference is a null `funcref`, because the run time has no per-type null. The
+    /// type only constrains what the validator accepts, so nothing downstream needs it.
+    pub fn erased(self) -> ReferenceType {
+        match self {
+            ReferenceType::Typed { .. } => ReferenceType::FuncRef,
+            other => other,
+        }
+    }
 }
 
 /// Backwards-compatible short name used by the structural format.

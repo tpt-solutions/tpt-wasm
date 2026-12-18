@@ -94,8 +94,9 @@ impl Validator {
         Self
     }
 
-    pub fn validate(&self, module: Module) -> Result<ValidatedModule, ValidationError> {
+    pub fn validate(&self, mut module: Module) -> Result<ValidatedModule, ValidationError> {
         validator::validate_module(&module)?;
+        validator::erase_typed_references(&mut module);
         Ok(ValidatedModule {
             module,
             certificate: ValidationCertificate { _private: () },

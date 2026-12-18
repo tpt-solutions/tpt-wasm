@@ -174,7 +174,8 @@ fn value_type(reader: &mut Reader<'_>) -> Result<ValueType, DecodeError> {
         0x70 => Ok(ValueType::Ref(RefType::FuncRef)),
         0x6f => Ok(ValueType::Ref(RefType::ExternRef)),
         0x69 => Ok(ValueType::Ref(RefType::ExnRef)),
-        0x63 | 0x64 => Ok(ValueType::Ref(heap_reference(reader)?)),
+        0x63 => Ok(ValueType::Ref(heap_reference(reader, true)?)),
+        0x64 => Ok(ValueType::Ref(heap_reference(reader, false)?)),
         byte => Err(DecodeError::UnsupportedValueType(byte)),
     }
 }
@@ -190,16 +191,20 @@ fn reference_type_after(byte: u8, reader: &mut Reader<'_>) -> Result<RefType, De
         0x70 => Ok(RefType::FuncRef),
         0x6f => Ok(RefType::ExternRef),
         0x69 => Ok(RefType::ExnRef),
-        0x63 | 0x64 => heap_reference(reader),
+        0x63 => heap_reference(reader, true),
+        0x64 => heap_reference(reader, false),
         byte => Err(DecodeError::UnsupportedReferenceType(byte)),
     }
 }
 
 /// The heap type of a typed reference, `(ref null ht)` or `(ref ht)`, after its marker byte. A heap type
-/// is a signed LEB128: -16 is `func` and -17 is `extern`, and a non-negative value is a concrete type
-/// index. A concrete reference is erased to `funcref`, which is the only concrete kind in this revision;
-/// the index is not checked against the type section, and nullability is not enforced.
-fn heap_reference(reader: &mut Reader<'_>) -> Result<RefType, DecodeError> {
+/// is a signed LEB128: -16 is `func`, -17 is `extern` and -23 is `exn`, and a non-negative value is a
+/// concrete type index, which names a function type. The index is checked against the type section by
+/// the validator, not here.
+///
+/// A non-null `(ref func)` is read as the nullable `funcref`: the validator does not yet track a
+/// non-null function reference, so the difference is accepted rather than rejected.
+fn heap_reference(reader: &mut Reader<'_>, nullable: bool) -> Result<RefType, DecodeError> {
     let mut value: i64 = 0;
     let mut shift = 0u32;
     loop {
@@ -222,9 +227,16 @@ fn heap_reference(reader: &mut Reader<'_>) -> Result<RefType, DecodeError> {
         -16 => Ok(RefType::FuncRef),
         -17 => Ok(RefType::ExternRef),
         -23 => Ok(RefType::ExnRef),
-        index if index >= 0 => Ok(RefType::FuncRef),
-        other => Err(DecodeError::UnsupportedReferenceType(other as u8)),
+        index => match u32::try_from(index) {
+            Ok(index) => Ok(RefType::Typed { index, nullable }),
+            Err(_) => Err(DecodeError::UnsupportedReferenceType(other_byte(index))),
+        },
     }
+}
+
+/// The low byte of a heap type that is not a supported kind, for the error that reports it.
+fn other_byte(value: i64) -> u8 {
+    value as u8
 }
 
 fn limits(reader: &mut Reader<'_>) -> Result<Limits, DecodeError> {
@@ -299,7 +311,7 @@ fn const_expr(reader: &mut Reader<'_>) -> Result<ConstExpr, DecodeError> {
             // not an index at all, which is why these segments have their own
             // representation rather than reusing a vector of function indices.
             0xd0 => {
-                let _ = reference_type(reader)?;
+                let _ = heap_reference(reader, true)?;
             }
             0xd2 => {
                 let _ = reader.u32()?;

@@ -27,6 +27,9 @@ pub(crate) struct ModuleContext {
     /// segment, or a global initializer declares. A function named only by a start function or
     /// by a body is not in it.
     pub declared_functions: HashSet<u32>,
+    /// The canonical index of each type index: the first type with the same structure. Two equal
+    /// function types are one type, so a typed reference to either is a reference to both.
+    pub canonical: Vec<u32>,
 }
 
 /// The index of every function the module declares for reference: each function export, each
@@ -71,7 +74,7 @@ fn ref_funcs_in_const(bytes: &[u8], declared: &mut HashSet<u32>) {
             0x43 => pos += 4,
             0x44 => pos += 8,
             // `ref.null` takes its heap type byte.
-            0xd0 => pos += 1,
+            0xd0 => pos = leb_end(bytes, pos),
             0xd2 => {
                 let (index, next) = leb_u32(bytes, pos);
                 declared.insert(index);
@@ -214,17 +217,135 @@ fn build_context(module: &Module) -> Result<ModuleContext, ValidationError> {
         .iter()
         .map(|element| element.element_type)
         .collect();
-    Ok(ModuleContext {
+    let types = module.types.clone();
+    let canonical = canonical_indices(&types);
+    let mut context = ModuleContext {
         data_count: module.data_count,
         elem_types,
-        types: module.types.clone(),
+        types,
         function_types,
         table_types,
         memory_count,
         global_types,
         tag_types,
         declared_functions: declared_functions(module),
-    })
+        canonical,
+    };
+    canonicalize_context(&mut context)?;
+    Ok(context)
+}
+
+/// The first index of each type's structure: `canonical[i]` is the least `j` with `types[j] ==
+/// types[i]`. Recursive types are not represented, so this compares the declared structure as written.
+fn canonical_indices(types: &[FunctionType]) -> Vec<u32> {
+    (0..types.len())
+        .map(|index| {
+            (0..=index)
+                .find(|other| types[*other] == types[index])
+                .unwrap_or(index) as u32
+        })
+        .collect()
+}
+
+/// Rewrite every typed reference in the context to its canonical index, so that equal types compare
+/// equal. A reference to a type the module does not declare is an error here, at its first use.
+fn canonicalize_context(context: &mut ModuleContext) -> Result<(), ValidationError> {
+    let canonical = context.canonical.clone();
+    for function_type in context
+        .types
+        .iter_mut()
+        .chain(context.function_types.iter_mut())
+        .chain(context.tag_types.iter_mut())
+    {
+        for value in function_type
+            .params
+            .0
+            .iter_mut()
+            .chain(function_type.results.0.iter_mut())
+        {
+            *value = canonical_value(*value, &canonical)?;
+        }
+    }
+    for global in &mut context.global_types {
+        global.value_type = canonical_value(global.value_type, &canonical)?;
+    }
+    for table in &mut context.table_types {
+        table.element_type = canonical_reference(table.element_type, &canonical)?;
+    }
+    for element in &mut context.elem_types {
+        *element = canonical_reference(*element, &canonical)?;
+    }
+    Ok(())
+}
+
+fn canonical_value(value: ValueType, canonical: &[u32]) -> Result<ValueType, ValidationError> {
+    match value {
+        ValueType::Ref(reference) => Ok(ValueType::Ref(canonical_reference(reference, canonical)?)),
+        other => Ok(other),
+    }
+}
+
+fn canonical_reference(reference: RefType, canonical: &[u32]) -> Result<RefType, ValidationError> {
+    match reference {
+        RefType::Typed { index, nullable } => {
+            let index = *canonical
+                .get(index as usize)
+                .ok_or(ValidationError::UnknownType(index))?;
+            Ok(RefType::Typed { index, nullable })
+        }
+        other => Ok(other),
+    }
+}
+
+/// Erase the typed function references from a validated module.
+///
+/// The validator is the only stage that tells typed references apart, so everything after it sees the
+/// run-time form, a `funcref`. A validated module's function bodies still hold the heap-type indices
+/// they were written with, which is why the readers after the validator accept an index too.
+pub(crate) fn erase_typed_references(module: &mut Module) {
+    fn erase_value(value: &mut ValueType) {
+        if let ValueType::Ref(reference) = value {
+            *reference = reference.erased();
+        }
+    }
+    fn erase_function_type(function_type: &mut FunctionType) {
+        for value in function_type
+            .params
+            .0
+            .iter_mut()
+            .chain(function_type.results.0.iter_mut())
+        {
+            erase_value(value);
+        }
+    }
+    for function_type in &mut module.types {
+        erase_function_type(function_type);
+    }
+    for import in &mut module.imports {
+        match &mut import.desc {
+            ImportDesc::Table(table) => table.element_type = table.element_type.erased(),
+            ImportDesc::Global(global) => erase_value(&mut global.value_type),
+            ImportDesc::Tag(tag) => erase_function_type(&mut tag.function_type),
+            ImportDesc::Function(_) | ImportDesc::Memory(_) => {}
+        }
+    }
+    for function in &mut module.functions {
+        for local in &mut function.locals {
+            erase_value(&mut local.value_type);
+        }
+    }
+    for table in &mut module.tables {
+        table.table_type.element_type = table.table_type.element_type.erased();
+    }
+    for global in &mut module.globals {
+        erase_value(&mut global.global_type.value_type);
+    }
+    for element in &mut module.elements {
+        element.element_type = element.element_type.erased();
+    }
+    for tag in &mut module.tags {
+        erase_function_type(&mut tag.tag_type.function_type);
+    }
 }
 
 /// A tag's type takes parameters, the values an exception carries, and no results.
@@ -378,7 +499,10 @@ fn validate_segments(module: &Module, context: &ModuleContext) -> Result<(), Val
                 .table_types
                 .get(table_index as usize)
                 .ok_or(ValidationError::UnknownTable(table_index))?;
-            if table_type.element_type != element.element_type {
+            if !body::is_subtype(
+                ValueType::Ref(element.element_type),
+                ValueType::Ref(table_type.element_type),
+            ) {
                 return Err(ValidationError::TypeMismatch {
                     expected: format!("{:?} table", table_type.element_type),
                     actual: format!("{:?} segment", element.element_type),
@@ -453,7 +577,7 @@ fn validate_const_expr(
         return Err(ValidationError::InvalidConstantExpression);
     }
     match stack.as_slice() {
-        [actual] if *actual == expected => Ok(()),
+        [actual] if body::is_subtype(*actual, expected) => Ok(()),
         [actual] => Err(ValidationError::TypeMismatch {
             expected: format!("{expected:?}"),
             actual: format!("{actual:?}"),
@@ -513,11 +637,8 @@ fn const_leaf(
         // The two reference-producing forms. `ref.null` carries the reference type it produces, and
         // `ref.func` names a function, which must exist in the index space.
         0xd0 => {
-            let actual = match reader.byte()? {
-                0x70 => RefType::FuncRef,
-                0x6f => RefType::ExternRef,
-                _ => return Err(ValidationError::InvalidConstantExpression),
-            };
+            let actual = body::heap_type(reader, context)
+                .map_err(|_| ValidationError::InvalidConstantExpression)?;
             ValueType::Ref(actual)
         }
         0xd2 => {
@@ -525,7 +646,18 @@ fn const_leaf(
             if index as usize >= context.function_types.len() {
                 return Err(ValidationError::UnknownFunction(index));
             }
-            ValueType::Ref(RefType::FuncRef)
+            // As in a body, the reference is non-null and typed by the function's own type.
+            let function_type = &context.function_types[index as usize];
+            let type_index = context
+                .types
+                .iter()
+                .position(|declared| declared == function_type)
+                .ok_or(ValidationError::UnknownFunction(index))?
+                as u32;
+            ValueType::Ref(RefType::Typed {
+                index: type_index,
+                nullable: false,
+            })
         }
         _ => return Err(ValidationError::InvalidConstantExpression),
     })

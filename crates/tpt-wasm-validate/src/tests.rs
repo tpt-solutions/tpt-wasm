@@ -571,3 +571,58 @@ fn a_tail_call_whose_results_differ_from_the_function_is_rejected() {
     // Function 0 returns nothing, but function 1 must return an i32.
     assert!(validate(tail_call_module(0)).is_err());
 }
+
+/// A module whose function 1 returns one reference of type `result`, and whose body is `body`.
+fn typed_reference_module(result: ValueType, body: Vec<u8>) -> Module {
+    Module {
+        types: vec![
+            function_type(Vec::new(), Vec::new()),
+            function_type(Vec::new(), vec![result]),
+        ],
+        functions: vec![
+            Function {
+                type_index: 0,
+                locals: vec![],
+                body: vec![0x0b],
+            },
+            Function {
+                type_index: 1,
+                locals: vec![],
+                body,
+            },
+        ],
+        ..Module::default()
+    }
+}
+
+fn typed(index: u32, nullable: bool) -> ValueType {
+    ValueType::Ref(tpt_wasm_types::RefType::Typed { index, nullable })
+}
+
+#[test]
+fn a_null_of_a_declared_function_type_is_a_nullable_typed_reference() {
+    // `ref.null 0` produces `(ref null 0)`, which is what the function declares.
+    let module = typed_reference_module(typed(0, true), vec![0xd0, 0x00, 0x0b]);
+    assert!(validate(module).is_ok());
+}
+
+#[test]
+fn a_nullable_reference_is_rejected_where_a_non_null_one_is_wanted() {
+    // The function declares `(ref 0)`, which a null reference does not satisfy.
+    let module = typed_reference_module(typed(0, false), vec![0xd0, 0x00, 0x0b]);
+    assert!(validate(module).is_err());
+}
+
+#[test]
+fn a_plain_funcref_is_rejected_where_a_typed_reference_is_wanted() {
+    // `ref.null func` is `funcref`, which is not a subtype of `(ref null 0)`.
+    let module = typed_reference_module(typed(0, true), vec![0xd0, 0x70, 0x0b]);
+    assert!(validate(module).is_err());
+}
+
+#[test]
+fn a_typed_reference_to_an_undeclared_type_is_rejected() {
+    // The module declares two types, so index 5 names nothing.
+    let module = typed_reference_module(typed(0, true), vec![0xd0, 0x05, 0x0b]);
+    assert!(validate(module).is_err());
+}
