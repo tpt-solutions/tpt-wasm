@@ -51,9 +51,8 @@
 //! - `extended_const` -- `global.wast` needs arithmetic inside a global
 //!   initializer (`InvalidOpcode(108)`), and `spectest`'s globals.
 //! - `exceptions` -- the tag section now decodes, and the interpreter runs
-//!   `throw`, `try_table` and `throw_ref`. `throw.wast` and `throw_ref.wast`
-//!   run on the interpreter (`tests/exception_files.rs`). `try_table.wast` needs
-//!   typed function references, and `tag.wast` needs `rec` groups.
+//!   `throw`, `try_table` and `throw_ref`. All three run on the interpreter
+//!   (`tests/exception_files.rs`). `tag.wast` needs `rec` groups.
 //!   `unwind.wast` is the proposal outright.
 //! - `typed_references` -- `local_init.wast` needs `(ref null extern)`.
 //! - `names.wast` contains identifiers with bidirectional-control Unicode

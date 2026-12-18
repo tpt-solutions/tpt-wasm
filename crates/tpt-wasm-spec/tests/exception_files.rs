@@ -3,10 +3,9 @@
 
 //! The exception-handling files that run on the interpreter, through the Core harness.
 //!
-//! `throw.wast` and `throw_ref.wast` pass every directive they contain on `Micro`, with pinned
-//! directive counts. `tag.wast` and `try_table.wast` are not registered: `tag.wast` needs `rec`
-//! groups, and `try_table.wast` needs tail calls. The compiled engines do not run exception
-//! handling, and must keep refusing it.
+//! `throw.wast`, `throw_ref.wast` and `try_table.wast` pass every directive they contain on `Micro`,
+//! with pinned directive counts. `tag.wast` is not registered: it needs `rec` groups. The compiled
+//! engines do not run exception handling, and must keep refusing it.
 
 use std::collections::HashMap;
 
@@ -37,10 +36,23 @@ const FILES: &[(&str, &str, Counts)] = &[
             ("module", 1),
         ],
     ),
+    (
+        "try_table.wast",
+        include_str!("../testdata/exceptions/try_table.wast"),
+        &[
+            ("assert_exception", 4),
+            ("assert_invalid", 9),
+            ("assert_malformed", 2),
+            ("assert_return", 43),
+            ("assert_trap", 2),
+            ("module", 6),
+            ("register", 1),
+        ],
+    ),
 ];
 
 #[test]
-fn throw_and_throw_ref_pass_every_directive_on_the_interpreter() {
+fn exception_files_pass_every_directive_on_the_interpreter() {
     for (name, source, expected) in FILES {
         let cases = run_core_suite_with(source, EngineMode::Micro)
             .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
