@@ -3,10 +3,10 @@
 
 //! The tail-call files from the spec suite, run through the Core harness.
 //!
-//! `return_call.wast` and `return_call_indirect.wast` pass every directive they contain on `Micro`,
-//! with pinned directive counts. Their typed references (`(ref null $t)`) are checked by the validator
-//! and erased before the interpreter sees them. The compiled engines refuse tail calls, and must keep
-//! refusing these files rather than run them.
+//! `return_call.wast` and `return_call_indirect.wast` pass every directive they contain on `Micro` and
+//! on `Baseline`, with pinned directive counts. Their typed references (`(ref null $t)`) are checked by
+//! the validator and erased before either engine sees them. The optimizer refuses tail calls, and must
+//! keep refusing these files rather than run them.
 
 use std::collections::HashMap;
 
@@ -70,15 +70,36 @@ fn tail_call_files_pass_every_directive_on_the_interpreter() {
 }
 
 #[test]
-fn the_compiled_engines_refuse_tail_calls() {
+fn tail_call_files_pass_every_directive_on_the_baseline() {
     for (name, source, _) in FILES {
         let cases = run_core_suite_with(source, EngineMode::Baseline)
+            .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|case| match &case.outcome {
+                CoreOutcome::Failed(reason) => Some(format!("line {}: {reason}", case.line)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{name}: {} directive(s) failed on the baseline:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn the_optimizer_refuses_the_tail_call_files() {
+    for (name, source, _) in FILES {
+        let cases = run_core_suite_with(source, EngineMode::Optimizing)
             .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
         assert!(
             cases
                 .iter()
                 .any(|case| matches!(case.outcome, CoreOutcome::Failed(_))),
-            "{name}: the baseline must refuse tail calls"
+            "{name}: the optimizer must refuse tail calls"
         );
     }
 }

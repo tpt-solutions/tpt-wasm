@@ -342,7 +342,10 @@ fn lean_function(name: &str, f: &IrFunction) -> Option<String> {
                 else_target.0,
                 lean_list(else_values)
             ),
-            Terminator::Trap(_) => return None,
+            // The formal model has no frame replacement, so a tail call is not exported.
+            Terminator::Trap(_)
+            | Terminator::TailCall { .. }
+            | Terminator::TailCallIndirect { .. } => return None,
         };
         let separator = if index + 1 == f.blocks.len() { "" } else { "," };
         writeln!(
