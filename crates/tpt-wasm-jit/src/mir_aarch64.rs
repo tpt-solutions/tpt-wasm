@@ -1324,6 +1324,9 @@ pub(crate) fn encode(function: &MirFunction, env: &Environment) -> Result<Vec<u8
                 })?;
                 asm.raise(status);
             }
+            MirTerm::TailCall { .. } | MirTerm::TailCallIndirect { .. } => {
+                return Err(JitError::Unsupported("a tail call on this target".into()))
+            }
         }
     }
     asm.finish()
@@ -1392,6 +1395,8 @@ mod tests {
             globals: false,
             host: false,
             sse41: true,
+            tail_calls: false,
+            tail_words: 0,
         };
         let code = encode(&function, &env).expect("a constant return encodes");
         let word = |at: usize| u32::from_le_bytes(code[at..at + 4].try_into().expect("four bytes"));

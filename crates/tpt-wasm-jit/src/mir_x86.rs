@@ -36,7 +36,7 @@ use crate::shared::{self, trap_status, widest_call, Abi, Environment};
 use crate::{
     JitError, STATUS_CALL_DEPTH, STATUS_DIVIDE_BY_ZERO, STATUS_GLOBAL_OUT_OF_BOUNDS,
     STATUS_INDIRECT_TYPE_MISMATCH, STATUS_INVALID_CONVERSION, STATUS_MEMORY_OUT_OF_BOUNDS,
-    STATUS_NULL_REFERENCE, STATUS_OVERFLOW, STATUS_TABLE_OUT_OF_BOUNDS,
+    STATUS_NULL_REFERENCE, STATUS_OVERFLOW, STATUS_TABLE_OUT_OF_BOUNDS, STATUS_TAIL_CALL,
 };
 
 /// Register numbers in the ModR/M encoding.
@@ -68,6 +68,9 @@ const HOST_CALL_OFFSET: u8 = std::mem::offset_of!(crate::Context, host_call) as 
 /// The byte offsets of the globals array and its length, in the context.
 const GLOBALS_OFFSET: u8 = std::mem::offset_of!(crate::Context, globals) as u8;
 const GLOBALS_LENGTH_OFFSET: u8 = std::mem::offset_of!(crate::Context, globals_len) as u8;
+/// The byte offsets of a pending tail call's entry point and argument buffer in the context.
+const TAIL_ENTRY_OFFSET: u8 = std::mem::offset_of!(crate::Context, tail_entry) as u8;
+const TAIL_ARGS_OFFSET: u8 = std::mem::offset_of!(crate::Context, tail_args) as u8;
 
 /// Where the words of a call are written. Each of the two areas, the arguments and the results, is
 /// `len` eight-byte entries: area `block` for the arguments and `results_block` for the results. The
@@ -82,6 +85,10 @@ struct Calls {
     abi: Abi,
     /// The signature id of each module type, as the table records them, by type index.
     type_ids: Vec<i32>,
+    /// Whether the module has tail calls, so every call site runs a pending one before it returns.
+    tail: bool,
+    /// The most arguments a tail call passes; the argument block holds that many words.
+    tail_words: u32,
 }
 
 struct Code {
@@ -154,7 +161,13 @@ pub(crate) fn encode(
         ));
     }
     shared::check_environment(function, env)?;
-    let widest = widest_call(function);
+    // Under tail calls the block also holds the words a pending tail call carries.
+    let tail_words = if env.tail_calls {
+        u32::try_from(env.tail_words).unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    let widest = widest_call(function).max(tail_words);
     let mut code = Code {
         bytes: Vec::new(),
         labels: vec![None; function.blocks.len()],
@@ -172,6 +185,8 @@ pub(crate) fn encode(
             .iter()
             .map(|id| i32::try_from(*id).unwrap_or(0))
             .collect(),
+        tail: env.tail_calls,
+        tail_words,
     };
 
     // push rbp; mov rbp, rsp; sub rsp, frame. The frame holds every slot, then the saved argument
@@ -255,6 +270,27 @@ pub(crate) fn encode(
                 }
                 code.bytes.extend_from_slice(&[0xC9, 0xC3]); // leave; ret
             }
+            MirTerm::TailCall { function, args } => emit_tail_call(
+                &mut code,
+                TailTarget::Direct(*function),
+                args,
+                context_slot,
+                &calls,
+            ),
+            MirTerm::TailCallIndirect {
+                type_index,
+                index,
+                args,
+            } => emit_tail_call(
+                &mut code,
+                TailTarget::Indirect {
+                    type_index: *type_index,
+                    index: *index,
+                },
+                args,
+                context_slot,
+                &calls,
+            ),
             MirTerm::Trap(trap) => {
                 let status = trap_status(trap).ok_or_else(|| {
                     JitError::Unsupported(format!("a {trap:?} trap in machine code"))
@@ -918,6 +954,22 @@ fn emit_call_indirect(
     calls: &Calls,
 ) {
     emit_arguments(code, args, calls);
+    emit_indirect_entry(code, type_index, index, context_slot, calls);
+    emit_enter(code, context_slot);
+    emit_registers(code, context_slot, calls);
+    code.with_frame_operand(&[0xFF], 2, Code::slot(calls.entry)); // call [rbp + entry]
+    emit_leave(code, context_slot, dst, calls);
+}
+
+/// Check the indirect call's index, slot and signature, and leave the slot's entry point in the entry
+/// slot. The traps are those of [`emit_call_indirect`], in its order.
+fn emit_indirect_entry(
+    code: &mut Code,
+    type_index: u32,
+    index: Slot,
+    context_slot: Slot,
+    calls: &Calls,
+) {
     // rcx = the index, zero-extended from its slot; rax = the context.
     code.load32(ECX, index);
     code.with_frame_operand(&[0x48, 0x8B], EAX, Code::slot(context_slot));
@@ -955,10 +1007,6 @@ fn emit_call_indirect(
         0xCA,
     ]);
     code.with_frame_operand(&[0x48, 0x89], EDX, Code::slot(calls.entry));
-    emit_enter(code, context_slot);
-    emit_registers(code, context_slot, calls);
-    code.with_frame_operand(&[0xFF], 2, Code::slot(calls.entry)); // call [rbp + entry]
-    emit_leave(code, context_slot, dst, calls);
 }
 
 /// Write the arguments of a call to their entries, as whole words.
@@ -1000,7 +1048,120 @@ fn emit_registers(code: &mut Code, context_slot: Slot, calls: &Calls) {
 
 /// After the callee returns: count the depth off and, if the callee left a status, return zero
 /// without a result, as the other encoders do. Otherwise store the callee's result, if there is one.
+/// Where a tail call goes: a function of the module, or the one a table slot names.
+enum TailTarget {
+    Direct(u32),
+    Indirect { type_index: u32, index: Slot },
+}
+
+/// Copy a tail call's arguments into the context's tail buffer, one word each.
+fn emit_tail_arguments(code: &mut Code, args: &[Slot], context_slot: Slot) {
+    load_context(code, context_slot);
+    with_context_operand(code, &[0x48, 0x8B], ECX, EDX, TAIL_ARGS_OFFSET); // mov rcx, [rdx + args]
+    for (index, arg) in args.iter().enumerate() {
+        code.load(EAX, *arg);
+        code.bytes.extend_from_slice(&[0x48, 0x89, 0x81]); // mov [rcx + disp32], rax
+        code.bytes
+            .extend_from_slice(&(8 * index as i32).to_le_bytes());
+    }
+}
+
+/// `tail call`: the arguments and the callee's entry go into the context, and the frame returns with
+/// the tail-call status. The caller runs the call in its own place (see [`emit_tail_dispatch`]), so the
+/// frame is replaced without a new one and without the depth changing.
+fn emit_tail_call(
+    code: &mut Code,
+    target: TailTarget,
+    args: &[Slot],
+    context_slot: Slot,
+    calls: &Calls,
+) {
+    match target {
+        TailTarget::Direct(callee) => {
+            emit_tail_arguments(code, args, context_slot);
+            load_context(code, context_slot);
+            // mov rax, [rdx + functions]; mov rax, [rax + 8 * callee]; mov [rdx + entry], rax
+            with_context_operand(code, &[0x48, 0x8B], EAX, EDX, FUNCTIONS_OFFSET);
+            code.bytes.extend_from_slice(&[0x48, 0x8B, 0x80]);
+            code.bytes
+                .extend_from_slice(&(8 * callee as i32).to_le_bytes());
+            with_context_operand(code, &[0x48, 0x89], EAX, EDX, TAIL_ENTRY_OFFSET);
+        }
+        TailTarget::Indirect { type_index, index } => {
+            // The slot is checked first, as a call checks it, and then the arguments are copied.
+            emit_indirect_entry(code, type_index, index, context_slot, calls);
+            emit_tail_arguments(code, args, context_slot);
+            load_context(code, context_slot);
+            code.load(EAX, calls.entry);
+            with_context_operand(code, &[0x48, 0x89], EAX, EDX, TAIL_ENTRY_OFFSET);
+        }
+    }
+    load_context(code, context_slot);
+    set_status(code, STATUS_TAIL_CALL);
+    code.bytes.extend_from_slice(&[0x31, 0xC0, 0xC9, 0xC3]); // xor eax, eax; leave; ret
+}
+
+/// Run the tail call a callee left, in this caller's place, before the caller returns.
+///
+/// The callee has returned with the tail-call status and its arguments in the context. This copies them
+/// into this frame's argument block, calls the entry the callee named, and repeats while the status
+/// stays a tail call. The depth is left as the caller counted it, since the callee's frame replaced
+/// the one the caller counted. Only a module with tail calls emits this.
+fn emit_tail_dispatch(code: &mut Code, context_slot: Slot, calls: &Calls) {
+    let top = code.bytes.len();
+    load_context(code, context_slot);
+    // cmp qword [rdx + status], TAIL; jne done
+    with_context_operand(code, &[0x48, 0x83], 7, EDX, STATUS_OFFSET);
+    code.bytes.push(STATUS_TAIL_CALL as u8);
+    code.bytes.extend_from_slice(&[0x0F, 0x85]);
+    let done = code.bytes.len();
+    code.bytes.extend_from_slice(&[0; 4]);
+    // The status is cleared, and the arguments go to the block: the first `tail_words` words, the
+    // first argument at the top of the block as a call writes it.
+    with_context_operand(code, &[0x48, 0xC7], 0, EDX, STATUS_OFFSET);
+    code.bytes.extend_from_slice(&0_i32.to_le_bytes());
+    with_context_operand(code, &[0x48, 0x8B], ECX, EDX, TAIL_ARGS_OFFSET);
+    for index in 0..calls.tail_words {
+        code.bytes.extend_from_slice(&[0x48, 0x8B, 0x81]); // mov rax, [rcx + disp32]
+        code.bytes
+            .extend_from_slice(&(8 * index as i32).to_le_bytes());
+        code.store(EAX, calls.block + calls.len - 1 - index);
+    }
+    // entry = the pending callee; call it with the block as its arguments, and repeat.
+    with_context_operand(code, &[0x48, 0x8B], EAX, EDX, TAIL_ENTRY_OFFSET);
+    code.store(EAX, calls.entry);
+    emit_registers(code, context_slot, calls);
+    code.with_frame_operand(&[0xFF], 2, Code::slot(calls.entry)); // call [rbp + entry]
+    code.bytes.push(0xE9); // jmp top
+    let distance = top as i64 - (code.bytes.len() as i64 + 4);
+    code.bytes
+        .extend_from_slice(&(distance as i32).to_le_bytes());
+    let distance = code.bytes.len() as i64 - (done as i64 + 4);
+    code.bytes[done..done + 4].copy_from_slice(&(distance as i32).to_le_bytes());
+}
+
+/// Load the context pointer into `rdx`.
+fn load_context(code: &mut Code, context_slot: Slot) {
+    code.with_frame_operand(&[0x48, 0x8B], EDX, Code::slot(context_slot));
+}
+
+/// `opcode` with `[base + disp8]` as its memory operand and `reg` in the ModR/M reg field.
+fn with_context_operand(code: &mut Code, opcode: &[u8], reg: u8, base: u8, disp: u8) {
+    code.bytes.extend_from_slice(opcode);
+    code.bytes.push(0x40 | ((reg & 7) << 3) | (base & 7));
+    code.bytes.push(disp);
+}
+
+/// Set the trap status to `status`, with the context pointer in `rdx`.
+fn set_status(code: &mut Code, status: u32) {
+    with_context_operand(code, &[0x48, 0xC7], 0, EDX, STATUS_OFFSET); // mov qword [rdx + status], imm32
+    code.bytes.extend_from_slice(&(status as i32).to_le_bytes());
+}
+
 fn emit_leave(code: &mut Code, context_slot: Slot, dst: &[Slot], calls: &Calls) {
+    if calls.tail {
+        emit_tail_dispatch(code, context_slot, calls);
+    }
     // mov rdx, [ctx]; sub qword [rdx + depth], 1; cmp qword [rdx + status], 0; je ok;
     // xor eax, eax; leave; ret; ok: the result, if any, is in rax.
     code.with_frame_operand(&[0x48, 0x8B], EDX, Code::slot(context_slot));

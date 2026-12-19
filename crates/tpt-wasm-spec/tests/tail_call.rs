@@ -166,9 +166,9 @@ fn the_baseline_runs_a_tail_call_to_a_host_function() {
 }
 
 #[test]
-fn the_native_tier_runs_a_module_with_tail_calls_on_the_baseline() {
-    // The native tier does not compile a function with a tail call. Its module still runs, with
-    // the tail-calling function on the baseline and the rest as the tier compiles them.
+fn the_native_tier_runs_a_module_with_tail_calls() {
+    // A tail call is compiled natively on x86-64 and run by the baseline elsewhere; either way the
+    // module returns the same values, and the 100000-deep chain keeps one frame.
     assert_all_pass_on(
         r#"
 (module

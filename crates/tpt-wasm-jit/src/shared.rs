@@ -7,7 +7,7 @@
 use tpt_wasm_ir::IrInstr;
 use tpt_wasm_types::Trap;
 
-use crate::mir::{FloatUnaryOp, MirFunction, MirOp};
+use crate::mir::{FloatUnaryOp, MirFunction, MirOp, MirTerm};
 use crate::{
     JitError, STATUS_CALL_DEPTH, STATUS_DIVIDE_BY_ZERO, STATUS_INDIRECT_TYPE_MISMATCH,
     STATUS_INVALID_CONVERSION, STATUS_MEMORY_OUT_OF_BOUNDS, STATUS_NULL_REFERENCE, STATUS_OVERFLOW,
@@ -74,6 +74,11 @@ pub(crate) struct Environment<'a> {
     /// Whether the host has SSE4.1, which the x86-64 rounding operations need. The AArch64 encoder
     /// rounds with its own instructions and passes `true`.
     pub(crate) sse41: bool,
+    /// Whether this target compiles tail calls: a tail call leaves its arguments and entry in the
+    /// context and returns, and each caller runs the pending call.
+    pub(crate) tail_calls: bool,
+    /// The most arguments a tail call passes, which every caller's argument block must hold.
+    pub(crate) tail_words: usize,
 }
 
 /// Refuse a machine function that names something the environment does not provide: a grow without
@@ -85,6 +90,45 @@ pub(crate) fn check_environment(function: &MirFunction, env: &Environment) -> Re
         return Err(JitError::Unsupported(
             "a memory.grow without reserved memory".into(),
         ));
+    }
+    for block in &function.blocks {
+        match &block.term {
+            MirTerm::TailCall { function, .. } => {
+                if !env.tail_calls {
+                    return Err(JitError::Unsupported(
+                        "a tail call the native tier does not make on this target".into(),
+                    ));
+                }
+                if !env
+                    .callable
+                    .get(*function as usize)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    return Err(JitError::Unsupported(
+                        "a tail call to a function that is not compiled".into(),
+                    ));
+                }
+            }
+            MirTerm::TailCallIndirect { type_index, .. } => {
+                if !env.tail_calls || !env.indirect {
+                    return Err(JitError::Unsupported(
+                        "an indirect tail call the native tier cannot resolve".into(),
+                    ));
+                }
+                if env
+                    .type_ids
+                    .get(*type_index as usize)
+                    .and_then(|id| i32::try_from(*id).ok())
+                    .is_none()
+                {
+                    return Err(JitError::Unsupported(
+                        "an indirect tail call to an unknown type".into(),
+                    ));
+                }
+            }
+            _ => {}
+        }
     }
     for op in ops() {
         match op {

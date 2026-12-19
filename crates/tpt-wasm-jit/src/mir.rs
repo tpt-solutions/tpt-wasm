@@ -577,6 +577,16 @@ pub enum MirTerm {
     },
     /// Return the values in these slots, in order.
     Return(Vec<Slot>),
+    /// Replace this frame with a call to `function`, passing `args`. The callee's results are this
+    /// function's results, and the call takes no depth of its own.
+    TailCall { function: u32, args: Vec<Slot> },
+    /// As `TailCall`, through the module's table at the slot `index`, which names the signature
+    /// `type_index`.
+    TailCallIndirect {
+        type_index: u32,
+        index: Slot,
+        args: Vec<Slot>,
+    },
     /// Trap.
     Trap(Trap),
 }
@@ -766,10 +776,27 @@ impl<'a> Lowerer<'a> {
             )),
             Terminator::Trap(trap) => Ok(MirTerm::Trap(trap.clone())),
             Terminator::Unreachable => Ok(MirTerm::Trap(Trap::Unreachable)),
-            // A native tier has no frame replacement yet. The runtime compiles
-            // a module that has tail calls on the baseline instead.
-            Terminator::TailCall { .. } | Terminator::TailCallIndirect { .. } => {
-                Err(JitError::Unsupported("tail calls".into()))
+            Terminator::TailCall {
+                function,
+                arguments,
+            } => Ok(MirTerm::TailCall {
+                function: *function,
+                args: arguments.iter().map(|value| Self::slot(*value)).collect(),
+            }),
+            Terminator::TailCallIndirect {
+                type_index,
+                table,
+                operand,
+                arguments,
+            } => {
+                if *table != 0 {
+                    return Err(JitError::Unsupported("a call through another table".into()));
+                }
+                Ok(MirTerm::TailCallIndirect {
+                    type_index: *type_index,
+                    index: Self::slot(*operand),
+                    args: arguments.iter().map(|value| Self::slot(*value)).collect(),
+                })
             }
             Terminator::Branch { target, values } => {
                 let params = self.block_params(*target)?;
@@ -1708,13 +1735,40 @@ impl Machine<'_, '_> {
         Ok(results)
     }
 
-    fn call(&mut self, index: usize, arguments: &[i64]) -> Result<Vec<i64>, Failure> {
-        let functions = self.functions;
-        let function = &functions[index];
+    /// The frame a function starts with: its parameters bound, every other slot zero.
+    fn frame(function: &MirFunction, arguments: &[i64]) -> Vec<i64> {
         let mut slots = vec![0_i64; function.slots as usize];
         for (slot, value) in function.params.iter().zip(arguments) {
             slots[*slot as usize] = *value;
         }
+        slots
+    }
+
+    /// The function a table slot names, checked as the native call checks it: the index is in the
+    /// table, the slot is not null, and the function has the signature the call names.
+    fn resolve(&self, type_index: u32, index: i64) -> Result<u32, Failure> {
+        let slot = index as u32 as usize;
+        let entry = match self.indirect.table.get(slot) {
+            None => return Err(Trap::TableOutOfBounds.into()),
+            Some(entry) => *entry,
+        };
+        let Some(callee) = entry else {
+            return Err(Trap::NullReference.into());
+        };
+        let actual = self.indirect.function_types.get(callee as usize).copied();
+        let expected = self.indirect.type_ids.get(type_index as usize).copied();
+        if actual.is_none() || actual != expected {
+            return Err(Trap::IndirectCallTypeMismatch.into());
+        }
+        Ok(callee)
+    }
+
+    /// Run `index` on `arguments`. A tail call replaces the function this loop is running, in the
+    /// same frame, so it takes no depth and the loop runs every replacement until one returns.
+    fn call(&mut self, index: usize, arguments: &[i64]) -> Result<Vec<i64>, Failure> {
+        let functions = self.functions;
+        let mut function = &functions[index];
+        let mut slots = Self::frame(function, arguments);
         let mut block = function.entry;
         loop {
             self.entered += 1;
@@ -1741,19 +1795,7 @@ impl Machine<'_, '_> {
                     } => {
                         // The checks come in Micro's order: the index is in the table, the slot is
                         // not null, and the slot's function has the signature the call names.
-                        let slot = slots[*index as usize] as u32 as usize;
-                        let entry = match self.indirect.table.get(slot) {
-                            None => return Err(Trap::TableOutOfBounds.into()),
-                            Some(entry) => *entry,
-                        };
-                        let Some(callee) = entry else {
-                            return Err(Trap::NullReference.into());
-                        };
-                        let actual = self.indirect.function_types.get(callee as usize).copied();
-                        let expected = self.indirect.type_ids.get(*type_index as usize).copied();
-                        if actual.is_none() || actual != expected {
-                            return Err(Trap::IndirectCallTypeMismatch.into());
-                        }
+                        let callee = self.resolve(*type_index, slots[*index as usize])?;
                         let results = self.enter(callee as usize, args, &slots)?;
                         for (dst, value) in dst.iter().zip(&results) {
                             slots[*dst as usize] = *value;
@@ -1805,6 +1847,26 @@ impl Machine<'_, '_> {
                 }
                 MirTerm::Return(values) => {
                     return Ok(values.iter().map(|slot| slots[*slot as usize]).collect());
+                }
+                MirTerm::TailCall {
+                    function: callee,
+                    args,
+                } => {
+                    let values: Vec<i64> = args.iter().map(|slot| slots[*slot as usize]).collect();
+                    function = &functions[*callee as usize];
+                    slots = Self::frame(function, &values);
+                    block = function.entry;
+                }
+                MirTerm::TailCallIndirect {
+                    type_index,
+                    index,
+                    args,
+                } => {
+                    let callee = self.resolve(*type_index, slots[*index as usize])?;
+                    let values: Vec<i64> = args.iter().map(|slot| slots[*slot as usize]).collect();
+                    function = &functions[callee as usize];
+                    slots = Self::frame(function, &values);
+                    block = function.entry;
                 }
                 MirTerm::Trap(trap) => return Err(trap.clone().into()),
             }

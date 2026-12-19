@@ -117,6 +117,10 @@ pub(crate) const STATUS_UNREACHABLE: u32 = 10;
 /// The status for a host call that failed. The host has recorded the failure itself, so the caller reports it
 /// from there.
 pub(crate) const STATUS_HOST_FAILED: u32 = 11;
+/// The status a tail call leaves when it hands its callee to the caller to run. The callee's entry
+/// and arguments are in the context; the caller that receives this status runs them, and so does the
+/// Rust code that started the call.
+pub(crate) const STATUS_TAIL_CALL: u32 = 12;
 
 /// What a compiled function reads and writes besides its arguments.
 ///
@@ -156,6 +160,11 @@ pub(crate) struct Context {
     pub(crate) host_call: usize,
     /// The host calls this call may make: a `*mut &mut dyn HostCalls`, or null when it has none.
     pub(crate) host: *mut c_void,
+    /// The entry point a pending tail call runs, when the status is [`STATUS_TAIL_CALL`].
+    pub(crate) tail_entry: usize,
+    /// The arguments of a pending tail call, one word each, in a buffer the caller provides and that
+    /// holds as many words as the module's largest tail call passes.
+    pub(crate) tail_args: *mut u64,
 }
 
 impl Context {
@@ -176,6 +185,8 @@ impl Context {
             memory_capacity: 0,
             host_call: 0,
             host: std::ptr::null_mut(),
+            tail_entry: 0,
+            tail_args: std::ptr::null_mut(),
         }
     }
 }
@@ -203,6 +214,11 @@ pub(crate) struct CallEnv {
     /// Whether the code may call the host: the caller's context carries the host trampoline. A
     /// single-function compile has none, so this is false there.
     pub(crate) host: bool,
+    /// Whether the module has a tail call, so every caller runs a pending one (see
+    /// [`STATUS_TAIL_CALL`]). The target decides whether the code is generated.
+    pub(crate) tail_calls: bool,
+    /// The most arguments any compiled function takes, which is how many words a tail call passes.
+    pub(crate) tail_words: usize,
 }
 
 /// The result of a call, given the return value and the status the code left in the context.
@@ -221,6 +237,9 @@ fn finish(bits: u64, status: u64) -> Result<u64, JitError> {
         STATUS_HOST_FAILED => Err(JitError::Unsupported("a host call failed".into())),
         STATUS_GLOBAL_OUT_OF_BOUNDS => Err(JitError::Unsupported(
             "a global the call did not provide".into(),
+        )),
+        STATUS_TAIL_CALL => Err(JitError::Unsupported(
+            "a tail call the caller did not run".into(),
         )),
         other => Err(JitError::Unsupported(format!("an unknown status {other}"))),
     }
@@ -485,7 +504,7 @@ const HOST_CAN_RUN_CODE: bool = cfg!(any(
 ));
 
 /// The module's environment as the machine-IR encoders read it.
-fn machine_environment(env: &CallEnv, sse41: bool) -> shared::Environment<'_> {
+fn machine_environment(env: &CallEnv, sse41: bool, tail_calls: bool) -> shared::Environment<'_> {
     shared::Environment {
         memory_grow: env.memory_grow,
         callable: &env.callable,
@@ -494,6 +513,8 @@ fn machine_environment(env: &CallEnv, sse41: bool) -> shared::Environment<'_> {
         globals: env.globals,
         host: env.host,
         sse41,
+        tail_calls: tail_calls && env.tail_calls,
+        tail_words: env.tail_words,
     }
 }
 
@@ -503,7 +524,7 @@ fn machine_environment(env: &CallEnv, sse41: bool) -> shared::Environment<'_> {
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 fn encode_machine(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitError> {
     let machine = mir::lower(function)?;
-    let environment = machine_environment(env, host_has_sse41());
+    let environment = machine_environment(env, host_has_sse41(), true);
     mir_x86::encode(&machine, shared::Abi::host(), &environment)
 }
 
@@ -512,7 +533,7 @@ fn encode_machine(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitEr
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 fn encode_machine_aarch64(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitError> {
     let machine = mir::lower(function)?;
-    mir_aarch64::encode(&machine, &machine_environment(env, true))
+    mir_aarch64::encode(&machine, &machine_environment(env, true, false))
 }
 
 /// Encode a function through the machine IR to RV64 code. The RISC-V encoder has no SSE4.1 analogue, and
@@ -520,7 +541,7 @@ fn encode_machine_aarch64(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8
 #[cfg_attr(not(target_arch = "riscv64"), allow(dead_code))]
 fn encode_machine_riscv64(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitError> {
     let machine = mir::lower(function)?;
-    mir_riscv64::encode(&machine, &machine_environment(env, true))
+    mir_riscv64::encode(&machine, &machine_environment(env, true, false))
 }
 
 /// Generate the machine code for this host's architecture. `env` says which functions a call in
@@ -581,6 +602,9 @@ fn install_machine(function: &IrFunction, memory_grow: bool) -> Result<CompiledF
         globals: false,
         host: false,
         sse41: host_has_sse41(),
+        // A single function has no module around it, so it has no tail call to make.
+        tail_calls: false,
+        tail_words: 0,
     };
     let code = mir_x86::encode(&machine, shared::Abi::host(), &environment)?;
     if !HOST_CAN_RUN_CODE {
@@ -671,16 +695,31 @@ const NATIVE_CALL_STACK_BUDGET: usize = 512 * 1024;
 /// Whether `function` contains a call, direct or indirect, and so needs the call table and the
 /// depth check.
 pub(crate) fn makes_calls(function: &IrFunction) -> bool {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instrs)
-        .any(|instruction| {
+    function.blocks.iter().any(|block| {
+        matches!(
+            block.terminator,
+            tpt_wasm_ir::Terminator::TailCall { .. }
+                | tpt_wasm_ir::Terminator::TailCallIndirect { .. }
+        ) || block.instrs.iter().any(|instruction| {
             matches!(
                 instruction,
                 IrInstr::Call { .. } | IrInstr::CallIndirect { .. } | IrInstr::CallHost { .. }
             )
         })
+    })
+}
+
+/// Whether any block of the module ends in a tail call.
+fn module_has_tail_calls(module: &IrModule) -> bool {
+    module.functions.iter().any(|function| {
+        function.blocks.iter().any(|block| {
+            matches!(
+                block.terminator,
+                tpt_wasm_ir::Terminator::TailCall { .. }
+                    | tpt_wasm_ir::Terminator::TailCallIndirect { .. }
+            )
+        })
+    })
 }
 
 /// An upper bound on the native stack one activation of `function` takes: a slot for each value,
@@ -704,6 +743,18 @@ fn largest_reachable_frame(functions: &[IrFunction], start: usize) -> usize {
                     function: callee, ..
                 } => pending.push(*callee as usize),
                 IrInstr::CallIndirect { .. } => pending.extend(0..functions.len()),
+                _ => {}
+            }
+        }
+        // A tail call runs its callee in this caller's place, so the callee is reached as a call is.
+        for block in &function.blocks {
+            match &block.terminator {
+                tpt_wasm_ir::Terminator::TailCall {
+                    function: callee, ..
+                } => pending.push(*callee as usize),
+                tpt_wasm_ir::Terminator::TailCallIndirect { .. } => {
+                    pending.extend(0..functions.len())
+                }
                 _ => {}
             }
         }
@@ -801,6 +852,8 @@ pub struct CompiledModule {
     /// `call_with_memory`.
     memory_grows: bool,
     max_call_depth: u64,
+    /// The most arguments a compiled function takes: the words a pending tail call carries.
+    tail_words: usize,
 }
 
 /// The host side of the calls compiled code makes to imports. Each argument and result is one `i64` word, as
@@ -1025,6 +1078,12 @@ impl CompiledModule {
                 "indirect calls are compiled but the module has no table".into(),
             ));
         }
+        let tail_words = functions
+            .iter()
+            .flatten()
+            .map(|function| function.params.len())
+            .max()
+            .unwrap_or(0);
         Ok(CompiledModule {
             functions,
             entries: entries.into_boxed_slice(),
@@ -1035,6 +1094,7 @@ impl CompiledModule {
             globals,
             memory_grows,
             max_call_depth: parts.max_call_depth,
+            tail_words,
         })
     }
 
@@ -1170,7 +1230,16 @@ impl CompiledModule {
                 actual: args.len(),
             });
         }
-        let mut block = vec![0_i64; function.params.len().max(function.results.len())];
+        // The argument block holds the arguments, the results, and whatever a tail call it runs passes.
+        let widest = self
+            .functions
+            .iter()
+            .flatten()
+            .map(|callee| callee.params.len().max(callee.results.len()))
+            .max()
+            .unwrap_or(0)
+            .max(self.tail_words);
+        let mut block = vec![0_i64; widest];
         block[..args.len()].copy_from_slice(args);
         let mut memory = memory;
         let mut host = host;
@@ -1182,6 +1251,8 @@ impl CompiledModule {
             Some(view) => (view.bytes.as_mut_ptr(), view.len, view.bytes.len() as u64),
             None => (std::ptr::null_mut(), 0, 0),
         };
+        // The buffer a pending tail call's arguments are copied into, as many words as the largest one.
+        let mut tail_buffer = vec![0_u64; self.tail_words.max(1)];
         let mut context = Context {
             memory: base,
             memory_len,
@@ -1198,20 +1269,45 @@ impl CompiledModule {
             memory_capacity: capacity,
             host_call: host_trampoline as *const () as usize,
             host: host_pointer,
+            tail_entry: 0,
+            tail_args: tail_buffer.as_mut_ptr(),
         };
-        let bits = function.code.call(block.as_mut_ptr(), &mut context);
+        let mut bits = function.code.call(block.as_mut_ptr(), &mut context);
+        // A tail call left its callee to run here. The callee takes the place of the entry's frame, so
+        // it runs at the same depth, and each replacement is run in turn until one returns.
+        let mut finished = function;
+        while context.status == u64::from(STATUS_TAIL_CALL) {
+            context.status = 0;
+            let callee = self.compiled_at(context.tail_entry)?;
+            for (word, value) in block.iter_mut().zip(&tail_buffer) {
+                *word = *value as i64;
+            }
+            bits = callee.code.call(block.as_mut_ptr(), &mut context);
+            finished = callee;
+        }
         // A grow in the code updated the size in the context, so the caller sees it, trap or not.
         if let Some(memory) = memory {
             memory.len = context.memory_len;
         }
         let bits = finish(bits, context.status)?;
-        Ok(match function.results.len() {
+        Ok(match finished.results.len() {
             0 => Vec::new(),
             // A single result is in the return register.
             1 => vec![bits],
             // Several results are in the argument block, in order.
             count => block[..count].iter().map(|word| *word as u64).collect(),
         })
+    }
+
+    /// The compiled function whose entry point is `address`, the target of a pending tail call.
+    fn compiled_at(&self, address: usize) -> Result<&CompiledFunction, JitError> {
+        self.entries
+            .iter()
+            .position(|entry| *entry != 0 && *entry == address)
+            .and_then(|index| self.functions.get(index)?.as_ref())
+            .ok_or_else(|| {
+                JitError::Invalid("a tail call to a function without native code".into())
+            })
     }
 
     /// Run function `index` on the `i64` words of `args` and return its one result word, as
@@ -1304,11 +1400,23 @@ fn compile_module_with(
     // An indirect call is compiled only when no other instance can write the table, and every
     // slot it can select is a function compiled in this module.
     let memory_grow_env = memory_reservable(module);
+    let has_tail_calls = module_has_tail_calls(module);
+    let most_arguments = functions
+        .iter()
+        .map(|function| function.function_type.params.0.len())
+        .max()
+        .unwrap_or(0);
     let env_for = |callable: &[bool]| CallEnv {
         callable: callable.to_vec(),
         type_ids: type_ids.clone(),
         globals: !module.globals.is_empty(),
         memory_grow: memory_grow_env,
+        tail_calls: has_tail_calls,
+        tail_words: (0..functions.len())
+            .filter(|index| callable.get(*index).copied().unwrap_or(false))
+            .map(|index| functions[index].function_type.params.0.len())
+            .max()
+            .unwrap_or(0),
         // A module's calls go through its context, which always carries the trampoline.
         host: true,
         indirect: table.is_some()
@@ -1326,7 +1434,14 @@ fn compile_module_with(
     // callers that never reach it.
     for (index, function) in functions.iter().enumerate() {
         if makes_calls(function) {
-            let reach = largest_reachable_frame(functions, index);
+            // A tail call's arguments sit in the frame of the caller that runs it, so a module with
+            // tail calls reserves that many words in every frame.
+            let tail_bytes = if has_tail_calls {
+                8 * most_arguments
+            } else {
+                0
+            };
+            let reach = largest_reachable_frame(functions, index) + tail_bytes;
             let bound = (max_call_depth as usize)
                 .saturating_mul(reach)
                 .saturating_add(reach);
@@ -1387,6 +1502,7 @@ fn compile_module_with(
             globals: !module.globals.is_empty(),
             memory_grows: false,
             max_call_depth,
+            tail_words: 0,
         };
     }
     // Each slot's entry is the installed entry of its function, and its signature id. A null slot
@@ -1407,6 +1523,12 @@ fn compile_module_with(
         }
     }
     let table_functions: Vec<Option<u32>> = slots.to_vec();
+    let tail_words = compiled
+        .iter()
+        .flatten()
+        .map(|function| function.params.len())
+        .max()
+        .unwrap_or(0);
     CompiledModule {
         functions: compiled,
         entries: entries.into_boxed_slice(),
@@ -1417,6 +1539,7 @@ fn compile_module_with(
         globals: !module.globals.is_empty(),
         memory_grows: memory_grow_env && module_uses_memory_grow(module),
         max_call_depth,
+        tail_words,
     }
 }
 

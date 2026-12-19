@@ -109,3 +109,25 @@ fn tail_call_files_pass_every_directive_on_the_optimizing_engine() {
         );
     }
 }
+
+#[cfg(feature = "native")]
+#[test]
+fn tail_call_files_pass_every_directive_on_the_native_tier() {
+    for (name, source, _) in FILES {
+        let cases = run_core_suite_with(source, EngineMode::Jit)
+            .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|case| match &case.outcome {
+                CoreOutcome::Failed(reason) => Some(format!("line {}: {reason}", case.line)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{name}: {} directive(s) failed on the native tier:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+}
