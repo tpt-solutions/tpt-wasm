@@ -36,9 +36,6 @@
 //! post-MVP proposal**. There is no remaining MVP gap in the Core suite -- what is
 //! left is proposal work, tracked per-proposal in `feature-registry.toml`. The
 //! blocker behind each file, as the error a single failing directive reports:
-//! - `multi_value` -- a type-index block type (`(block (result i32 i32) ...)`).
-//!   All three engines run the six files (`tests/multi_value.rs`); they are not
-//!   yet in this all-engine list.
 //! - `reference_types` (multi-table and `externref`) -- `table.wast`,
 //!   `call_indirect.wast`, `exports.wast`, `select.wast` need more than one
 //!   table (`MVP modules may contain at most one table`); `table.wast`,
@@ -81,6 +78,63 @@ struct Suite {
 }
 
 const SUITES: &[Suite] = &[
+    // The multi-value control-flow files: a block, loop or if may take parameters and leave several
+    // results through a type index. All three engines run them with no failures.
+    Suite {
+        name: "block.wast",
+        source: include_str!("../testdata/multi-value/block.wast"),
+        directives: &[
+            ("assert_invalid", 155),
+            ("assert_malformed", 15),
+            ("assert_return", 52),
+            ("module", 1),
+        ],
+    },
+    Suite {
+        name: "br.wast",
+        source: include_str!("../testdata/multi-value/br.wast"),
+        directives: &[("assert_invalid", 20), ("assert_return", 76), ("module", 1)],
+    },
+    Suite {
+        name: "fac.wast",
+        source: include_str!("../testdata/multi-value/fac.wast"),
+        directives: &[
+            ("assert_exhaustion", 1),
+            ("assert_return", 6),
+            ("module", 1),
+        ],
+    },
+    Suite {
+        name: "func.wast",
+        source: include_str!("../testdata/multi-value/func.wast"),
+        directives: &[
+            ("assert_invalid", 52),
+            ("assert_malformed", 23),
+            ("assert_return", 96),
+            ("module", 4),
+        ],
+    },
+    Suite {
+        name: "if.wast",
+        source: include_str!("../testdata/multi-value/if.wast"),
+        directives: &[
+            ("assert_invalid", 92),
+            ("assert_malformed", 24),
+            ("assert_return", 123),
+            ("assert_trap", 1),
+            ("module", 1),
+        ],
+    },
+    Suite {
+        name: "loop.wast",
+        source: include_str!("../testdata/multi-value/loop.wast"),
+        directives: &[
+            ("assert_invalid", 27),
+            ("assert_malformed", 15),
+            ("assert_return", 78),
+            ("module", 1),
+        ],
+    },
     // Passive and active data segments, `memory.init`, data-segment bounds, and constant offsets, which
     // include extended constant expressions. The harness skips the `assert_invalid` directives.
     Suite {
