@@ -1159,6 +1159,11 @@ fn execute_ir_function(
             }
             Terminator::Trap(trap) => return Err(trap.clone()),
             Terminator::Unreachable => return Err(Trap::Unreachable),
+            Terminator::TailCall { .. } | Terminator::TailCallIndirect { .. } => {
+                return Err(Trap::HostFailure(
+                    "this test evaluator does not run tail calls".into(),
+                ))
+            }
             Terminator::Branch {
                 target,
                 values: args,

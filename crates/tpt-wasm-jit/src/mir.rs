@@ -766,6 +766,11 @@ impl<'a> Lowerer<'a> {
             )),
             Terminator::Trap(trap) => Ok(MirTerm::Trap(trap.clone())),
             Terminator::Unreachable => Ok(MirTerm::Trap(Trap::Unreachable)),
+            // A native tier has no frame replacement yet. The runtime compiles
+            // a module that has tail calls on the baseline instead.
+            Terminator::TailCall { .. } | Terminator::TailCallIndirect { .. } => {
+                Err(JitError::Unsupported("tail calls".into()))
+            }
             Terminator::Branch { target, values } => {
                 let params = self.block_params(*target)?;
                 self.edge_moves(values, &params, ops);

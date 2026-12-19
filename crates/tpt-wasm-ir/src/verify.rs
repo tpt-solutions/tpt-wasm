@@ -49,6 +49,11 @@ pub enum VerificationError {
         expected: usize,
         actual: usize,
     },
+    /// A tail call whose callee does not return the caller's own results, so
+    /// the callee's results cannot stand in for the caller's.
+    TailCallResults {
+        function: usize,
+    },
     UnsupportedBlockCount {
         function: usize,
         actual: usize,
@@ -319,6 +324,14 @@ fn verify_function(
         verify_terminator(
             &block.terminator,
             function_index,
+            &values,
+            &defined,
+            &function.function_type.results.0,
+        )?;
+        verify_tail_call(
+            &block.terminator,
+            function_index,
+            module,
             &values,
             &defined,
             &function.function_type.results.0,
@@ -879,6 +892,14 @@ pub fn terminator_operands(terminator: &super::Terminator) -> Vec<ValueId> {
             operands.extend(else_values.iter().copied());
             operands
         }
+        super::Terminator::TailCall { arguments, .. } => arguments.clone(),
+        super::Terminator::TailCallIndirect {
+            operand, arguments, ..
+        } => {
+            let mut operands = arguments.clone();
+            operands.push(*operand);
+            operands
+        }
         super::Terminator::Trap(_) | super::Terminator::Unreachable => Vec::new(),
     }
 }
@@ -934,8 +955,75 @@ fn verify_terminator(
             }
             Ok(())
         }
+        // Tail calls are checked where the module is in scope, by `verify_tail_call`.
+        super::Terminator::TailCall { .. } | super::Terminator::TailCallIndirect { .. } => Ok(()),
         super::Terminator::Trap(_) | super::Terminator::Unreachable => Ok(()),
     }
+}
+
+/// A tail call's arguments must match the callee's parameters, and the callee's
+/// results must be the caller's own, since the callee's return is the caller's.
+fn verify_tail_call(
+    terminator: &super::Terminator,
+    function_index: usize,
+    module: &IrModule,
+    values: &HashMap<ValueId, ValueType>,
+    defined: &HashSet<ValueId>,
+    result_types: &[ValueType],
+) -> Result<(), VerificationError> {
+    let (callee_type, arguments) = match terminator {
+        super::Terminator::TailCall {
+            function,
+            arguments,
+        } => {
+            let callee = module
+                .functions
+                .get(*function as usize)
+                .ok_or(VerificationError::UnknownFunction(*function))?;
+            (&callee.function_type, arguments)
+        }
+        super::Terminator::TailCallIndirect {
+            type_index,
+            table,
+            operand,
+            arguments,
+        } => {
+            let table_declaration = module
+                .tables
+                .get(*table as usize)
+                .ok_or(VerificationError::UnknownTable(*table))?;
+            if table_declaration.element_type != ReferenceType::FuncRef {
+                return Err(VerificationError::NotAFunctionTable(*table));
+            }
+            let callee_type = module
+                .types
+                .get(*type_index as usize)
+                .ok_or(VerificationError::UnknownType(*type_index))?;
+            expect_defined_type(*operand, ValueType::I32, function_index, values, defined)?;
+            (callee_type, arguments)
+        }
+        _ => return Ok(()),
+    };
+    if arguments.len() != callee_type.params.0.len() {
+        return Err(VerificationError::CallArity {
+            function: match terminator {
+                super::Terminator::TailCall { function, .. } => *function,
+                super::Terminator::TailCallIndirect { type_index, .. } => *type_index,
+                _ => unreachable!("only tail calls reach here"),
+            },
+            expected: callee_type.params.0.len(),
+            actual: arguments.len(),
+        });
+    }
+    for (argument, expected) in arguments.iter().zip(&callee_type.params.0) {
+        expect_defined_type(*argument, *expected, function_index, values, defined)?;
+    }
+    if callee_type.results.0 != result_types {
+        return Err(VerificationError::TailCallResults {
+            function: function_index,
+        });
+    }
+    Ok(())
 }
 
 /// Values an instruction reads.

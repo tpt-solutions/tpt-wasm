@@ -1250,13 +1250,32 @@ pub enum Terminator {
         else_target: BlockId,
         else_values: Vec<ValueId>,
     },
+    /// `return_call`: replace the current frame with a call to the defined
+    /// function `function`, passing `arguments`. The callee's results are the
+    /// function's own results, so nothing is returned here. Imported callees
+    /// are lowered as a host call followed by a `Return`, not as this.
+    TailCall {
+        function: u32,
+        arguments: Vec<ValueId>,
+    },
+    /// `return_call_indirect`: as `TailCall`, through `table` at `operand`.
+    TailCallIndirect {
+        type_index: u32,
+        table: u32,
+        operand: ValueId,
+        arguments: Vec<ValueId>,
+    },
 }
 
 impl Terminator {
     /// The blocks this terminator transfers control to.
     pub fn successors(&self) -> Vec<BlockId> {
         match self {
-            Self::Return(_) | Self::Trap(_) | Self::Unreachable => Vec::new(),
+            Self::Return(_)
+            | Self::Trap(_)
+            | Self::Unreachable
+            | Self::TailCall { .. }
+            | Self::TailCallIndirect { .. } => Vec::new(),
             Self::Branch { target, .. } => vec![*target],
             Self::CondBranch {
                 then_target,

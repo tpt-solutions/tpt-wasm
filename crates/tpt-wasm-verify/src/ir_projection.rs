@@ -280,6 +280,9 @@ pub fn project_function_to_model(
         Terminator::Branch { .. } | Terminator::CondBranch { .. } => {
             return Err(IrProjectionError::UnsupportedTerminator("control flow"))
         }
+        Terminator::TailCall { .. } | Terminator::TailCallIndirect { .. } => {
+            return Err(IrProjectionError::UnsupportedTerminator("tail call"))
+        }
     });
 
     let local_types = function

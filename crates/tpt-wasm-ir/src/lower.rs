@@ -1207,6 +1207,31 @@ fn lower_body(
                 mark_unreachable(controls);
                 continue;
             }
+            // Both tail calls sit before the dead-code guard, so a dead one must be
+            // stepped over here rather than lowered.
+            0x12 if !reachable => {
+                skip_immediates(opcode, reader)?;
+                continue;
+            }
+            0x13 if !reachable => {
+                skip_immediates(opcode, reader)?;
+                continue;
+            }
+            0x12 => {
+                // `return_call` ends the frame like `return` does, so the rest of
+                // the block is dead once it is lowered.
+                let function = reader.u32()?;
+                lower_tail_call(function, module, imported_functions, state, builder)?;
+                mark_unreachable(controls);
+                continue;
+            }
+            0x13 => {
+                let type_index = reader.u32()?;
+                let table = reader.u32()?;
+                lower_tail_call_indirect(type_index, table, module, state, builder)?;
+                mark_unreachable(controls);
+                continue;
+            }
             0x0c | 0x0d => {
                 lower_branch(opcode, reader, state, builder, controls)?;
                 continue;
@@ -1504,7 +1529,6 @@ fn lower_body(
                     "exception-handling instructions",
                 ))
             }
-            0x12 | 0x13 => return Err(LoweringError::UnsupportedFeature("tail calls")),
             _ => return Err(LoweringError::UnsupportedInstruction(opcode)),
         }
     }
@@ -1527,12 +1551,12 @@ fn skip_immediates(opcode: u8, reader: &mut BodyReader<'_>) -> Result<(), Loweri
         // No immediates: the control opcodes that can reach here, `drop`,
         // `select`, `ref.is_null`, and every numeric opcode in 0x45..=0xc4.
         0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b | 0x45..=0xc4 | 0xd1 => {}
-        // A single index: a branch, a call, a local or global access, and
+        // A single index: a branch, a call, a tail call, a local or global access, and
         // `ref.func`.
-        0x0c | 0x0d | 0x10 | 0x20..=0x26 | 0xd2 => {
+        0x0c | 0x0d | 0x10 | 0x12 | 0x20..=0x26 | 0xd2 => {
             reader.u32()?;
         }
-        0x11 => {
+        0x11 | 0x13 => {
             reader.u32()?; // type index
             reader.u32()?; // table index
         }
@@ -1937,6 +1961,69 @@ fn table_element_type(
                 "table index out of range",
             ))?;
     Ok(element_type)
+}
+
+/// `return_call`. A defined callee becomes a terminator that replaces the frame.
+/// An imported callee cannot be a defined frame, so it is a host call whose
+/// results are returned directly; it is no deeper than the call it replaces.
+fn lower_tail_call(
+    function: u32,
+    module: &tpt_wasm_format::Module,
+    imported_functions: u32,
+    state: &mut LoweringState,
+    builder: &mut BodyBuilder,
+) -> Result<(), LoweringError> {
+    if function < imported_functions {
+        let callee_type = import_function_type(function, module)?;
+        let arguments = pop_arguments(callee_type, state)?;
+        let results = allocate_results(callee_type, state)?;
+        builder.push(IrInstr::CallHost {
+            import: function,
+            arguments,
+            results,
+        });
+        let values = state.return_values()?;
+        builder.terminate(Terminator::Return(values));
+        return Ok(());
+    }
+    let defined = function - imported_functions;
+    let callee = module
+        .functions
+        .get(defined as usize)
+        .ok_or(LoweringError::UnknownFunction(function))?;
+    let callee_type = module
+        .types
+        .get(callee.type_index as usize)
+        .ok_or(LoweringError::UnknownType(callee.type_index))?;
+    let arguments = pop_arguments(callee_type, state)?;
+    builder.terminate(Terminator::TailCall {
+        function: defined,
+        arguments,
+    });
+    Ok(())
+}
+
+/// `return_call_indirect`: the table index is popped first, as for `call_indirect`.
+fn lower_tail_call_indirect(
+    type_index: u32,
+    table: u32,
+    module: &tpt_wasm_format::Module,
+    state: &mut LoweringState,
+    builder: &mut BodyBuilder,
+) -> Result<(), LoweringError> {
+    let callee_type = module
+        .types
+        .get(type_index as usize)
+        .ok_or(LoweringError::UnknownType(type_index))?;
+    let operand = state.pop(ValueType::I32)?;
+    let arguments = pop_arguments(callee_type, state)?;
+    builder.terminate(Terminator::TailCallIndirect {
+        type_index,
+        table,
+        operand,
+        arguments,
+    });
+    Ok(())
 }
 
 fn lower_call_indirect(

@@ -416,6 +416,10 @@ fn walk_block(
             }
             Terminator::Unreachable => continue,
             Terminator::Branch { .. } | Terminator::CondBranch { .. } => {}
+            // A tail call leaves the function with no successor in this body. The
+            // optimizer refuses a module that contains one before a contract is
+            // checked, so this arm only keeps the match exhaustive.
+            Terminator::TailCall { .. } | Terminator::TailCallIndirect { .. } => continue,
         }
         // Which successors can actually be taken.
         //

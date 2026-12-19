@@ -366,6 +366,19 @@ pub enum BaselineOp {
         operation: tpt_wasm_ir::FloatTrunc,
     },
     Return(Vec<u32>),
+    /// `return_call` of defined function `function`: the current frame is
+    /// replaced by the callee's. The operands are slots.
+    TailCall {
+        function: u32,
+        arguments: Vec<u32>,
+    },
+    /// `return_call_indirect` through `table`, with the table index in `operand`.
+    TailCallIndirect {
+        table: u32,
+        type_index: u32,
+        operand: u32,
+        arguments: Vec<u32>,
+    },
     Trap(Trap),
     Unreachable,
     /// Unconditional jump, binding `values` to the target block's parameters.
@@ -1708,6 +1721,37 @@ pub fn lower_function(function: &IrFunction) -> Result<BaselineFunction, Codegen
                 }
                 BaselineOp::Return(slots)
             }
+            Terminator::TailCall {
+                function,
+                arguments,
+            } => {
+                let mut argument_slots = Vec::with_capacity(arguments.len());
+                for id in arguments {
+                    argument_slots.push(state.slot(*id)?);
+                }
+                BaselineOp::TailCall {
+                    function: *function,
+                    arguments: argument_slots,
+                }
+            }
+            Terminator::TailCallIndirect {
+                type_index,
+                table,
+                operand,
+                arguments,
+            } => {
+                let operand = state.expect(*operand, ValueType::I32)?;
+                let mut argument_slots = Vec::with_capacity(arguments.len());
+                for id in arguments {
+                    argument_slots.push(state.slot(*id)?);
+                }
+                BaselineOp::TailCallIndirect {
+                    table: *table,
+                    type_index: *type_index,
+                    operand,
+                    arguments: argument_slots,
+                }
+            }
             Terminator::Trap(trap) => BaselineOp::Trap(trap.clone()),
             Terminator::Unreachable => BaselineOp::Unreachable,
             Terminator::Branch { target, values } => {
@@ -2435,10 +2479,12 @@ fn memory_reach(functions: &[BaselineFunction], memory_count: usize) -> Vec<Vec<
                         mark(&mut reach[index], *destination_memory);
                         mark(&mut reach[index], *source_memory);
                     }
-                    BaselineOp::Call { function, .. } => calls[index].push(*function as usize),
-                    BaselineOp::CallIndirect { .. } | BaselineOp::CallHost { .. } => {
-                        reaches_all[index] = true
+                    BaselineOp::Call { function, .. } | BaselineOp::TailCall { function, .. } => {
+                        calls[index].push(*function as usize)
                     }
+                    BaselineOp::CallIndirect { .. }
+                    | BaselineOp::TailCallIndirect { .. }
+                    | BaselineOp::CallHost { .. } => reaches_all[index] = true,
                     _ => {}
                 }
             }
@@ -3507,11 +3553,36 @@ impl BaselineFunction {
 
     /// Run this function against the module state, which is shared with any
     /// callee it invokes.
+    ///
+    /// A tail call does not nest: the callee runs in the frame this one occupied,
+    /// so the call depth is not raised and the host stack does not grow. The loop
+    /// here runs each replacement until one returns.
     fn run(
         &self,
         state: &mut ExecState<'_>,
         args: Vec<Value>,
     ) -> Result<Vec<Value>, BaselineError> {
+        let functions = state.functions;
+        let mut exit = self.run_frame(state, args)?;
+        loop {
+            match exit {
+                Exit::Return(values) => return Ok(values),
+                Exit::TailCall { function, args } => {
+                    // The callee's steps are its own, as they are for an ordinary call.
+                    state.steps.current = function_key(state.imports, function);
+                    exit = functions[function].run_frame(state, args)?;
+                }
+            }
+        }
+    }
+
+    /// Run one frame of this function. It ends in a return, or in a tail call the
+    /// caller's `run` loop carries out.
+    fn run_frame(
+        &self,
+        state: &mut ExecState<'_>,
+        args: Vec<Value>,
+    ) -> Result<Exit, BaselineError> {
         if args.len() != self.params.len() {
             return Err(BaselineError::Trap(Trap::HostFailure(
                 "baseline argument arity mismatch".into(),
@@ -3574,7 +3645,13 @@ impl BaselineFunction {
                             next = Some((target, values));
                             break;
                         }
-                        OpFlow::Return(values) => return Ok(values),
+                        OpFlow::Return(values) => return Ok(Exit::Return(values)),
+                        OpFlow::TailCall(function, args) => {
+                            return Ok(Exit::TailCall {
+                                function: function as usize,
+                                args,
+                            })
+                        }
                     },
                 }
             }
@@ -3610,6 +3687,15 @@ enum OpFlow {
     Continue,
     Jump(u32, Vec<u32>),
     Return(Vec<Value>),
+    /// Replace the frame with a call to defined function `u32`, with these arguments.
+    TailCall(u32, Vec<Value>),
+}
+
+/// How one frame ends: with its results, or with a tail call that the frame's
+/// caller-side loop runs in the same place.
+enum Exit {
+    Return(Vec<Value>),
+    TailCall { function: usize, args: Vec<Value> },
 }
 
 /// Execute one op that is not a call, and say where control goes next.
@@ -3845,6 +3931,34 @@ fn exec_op(
                 })
                 .collect::<Result<Vec<Value>, BaselineError>>()
                 .map(OpFlow::Return);
+        }
+        BaselineOp::TailCall {
+            function,
+            arguments,
+        } => {
+            let mut call_args = Vec::with_capacity(arguments.len());
+            for slot in arguments {
+                call_args.push(read_slot(slots, *slot)?);
+            }
+            return Ok(OpFlow::TailCall(*function, call_args));
+        }
+        BaselineOp::TailCallIndirect {
+            table,
+            type_index,
+            operand,
+            arguments,
+        } => {
+            return exec_tail_call_indirect(
+                state,
+                slots,
+                IndirectCall {
+                    table: *table,
+                    type_index: *type_index,
+                    operand: *operand,
+                    arguments,
+                    results: &[],
+                },
+            )
         }
         BaselineOp::Trap(trap) => return Err(BaselineError::Trap(trap.clone())),
         BaselineOp::Unreachable => return Err(BaselineError::Trap(Trap::Unreachable)),
@@ -4272,28 +4386,27 @@ struct IndirectCall<'a> {
     results: &'a [u32],
 }
 
-/// An indirect call through the table. The other op that recurses.
-#[inline(never)]
-fn exec_call_indirect(
-    state: &mut ExecState<'_>,
-    slots: &mut [Option<Value>],
-    value_types: &[ValueType],
-    call: IndirectCall<'_>,
-) -> Result<(), BaselineError> {
-    let IndirectCall {
-        table,
-        type_index,
-        operand,
-        arguments,
-        results,
-    } = call;
-    // Re-borrowed rather than moved: the recursive call takes
-    // `&mut state` again, and the table handle has to stay
-    // available for the next instruction.
-    let handle = table_handle(state, table, "baseline indirect call needs a table")?;
+/// Where an indirect call through the table goes.
+enum IndirectTarget {
+    /// A function this module imports, by its full index.
+    Import(usize),
+    /// A defined function of this module, by its defined index.
+    Local(usize),
+    /// Another instance's function, at this store address.
+    Foreign(u32),
+}
+
+/// Resolve the table entry an indirect call names, and check it against the
+/// call's declared type. Shared by `call_indirect` and `return_call_indirect`.
+fn resolve_indirect(
+    state: &ExecState<'_>,
+    slots: &[Option<Value>],
+    call: &IndirectCall<'_>,
+) -> Result<(IndirectTarget, FunctionType), BaselineError> {
+    let handle = table_handle(state, call.table, "baseline indirect call needs a table")?;
     let target = {
         let table = lock_shared(&handle)?;
-        let index = i32_slot(slots, operand)? as u32;
+        let index = i32_slot(slots, call.operand)? as u32;
         // Out of range and null are distinct traps, matching the order in which the reference is resolved.
         table
             .elements
@@ -4313,21 +4426,42 @@ fn exec_call_indirect(
     // A table entry is a store address. A function of this module is named by its index in the full function
     // index space, imports first. One that is not a function of this module is another instance's, and the
     // host boundary reaches it.
-    let full = state.function_locals.get(&address).copied();
     let expected = state
         .types
-        .get(type_index as usize)
+        .get(call.type_index as usize)
         .ok_or_else(|| Trap::HostFailure("baseline indirect call type is unknown".into()))?
         .clone();
-    let mut call_args = Vec::with_capacity(arguments.len());
-    for slot in arguments {
-        call_args.push(read_slot(slots, *slot)?);
-    }
-    let returned = match full {
+    let target = match state.function_locals.get(&address).copied() {
         Some(full) if full < state.imports.len() => {
             if state.imports[full].function_type != expected {
                 return Err(BaselineError::Trap(Trap::IndirectCallTypeMismatch));
             }
+            IndirectTarget::Import(full)
+        }
+        Some(full) => {
+            let local = full - state.imports.len();
+            let callee = state.functions.get(local).ok_or_else(|| {
+                Trap::HostFailure("baseline indirect target is not in the module".into())
+            })?;
+            if callee.function_type != expected {
+                return Err(BaselineError::Trap(Trap::IndirectCallTypeMismatch));
+            }
+            IndirectTarget::Local(local)
+        }
+        None => IndirectTarget::Foreign(address),
+    };
+    Ok((target, expected))
+}
+
+/// Call a resolved indirect target with its arguments.
+fn invoke_resolved(
+    state: &mut ExecState<'_>,
+    target: IndirectTarget,
+    expected: &FunctionType,
+    call_args: Vec<Value>,
+) -> Result<Vec<Value>, BaselineError> {
+    match target {
+        IndirectTarget::Import(full) => {
             let memory = state
                 .memory_slots
                 .first()
@@ -4344,38 +4478,87 @@ fn exec_call_indirect(
                 memory,
                 full as u32,
                 call_args,
-            )?
+            )
         }
-        Some(full) => {
-            let local = full - state.imports.len();
-            let callee = state.functions.get(local).ok_or_else(|| {
-                Trap::HostFailure("baseline indirect target is not in the module".into())
-            })?;
-            if callee.function_type != expected {
-                return Err(BaselineError::Trap(Trap::IndirectCallTypeMismatch));
-            }
-            state.call(function_key(state.imports, local), callee, call_args)?
+        IndirectTarget::Local(local) => {
+            let functions = state.functions;
+            state.call(
+                function_key(state.imports, local),
+                &functions[local],
+                call_args,
+            )
         }
-        None => {
+        IndirectTarget::Foreign(address) => {
             let host = state.host.as_deref_mut().ok_or_else(|| {
                 BaselineError::Host(HostCallFailure {
                     name: "cross-instance call".to_owned(),
                     message: "no host boundary was installed".to_owned(),
                 })
             })?;
-            host.call_foreign(address, &expected, call_args)?
+            host.call_foreign(address, expected, call_args)
         }
-    };
-    if returned.len() != results.len() {
+    }
+}
+
+/// The arguments of a call, read from their slots.
+fn call_arguments(slots: &[Option<Value>], arguments: &[u32]) -> Result<Vec<Value>, BaselineError> {
+    let mut call_args = Vec::with_capacity(arguments.len());
+    for slot in arguments {
+        call_args.push(read_slot(slots, *slot)?);
+    }
+    Ok(call_args)
+}
+
+/// An indirect call through the table. The other op that recurses.
+#[inline(never)]
+fn exec_call_indirect(
+    state: &mut ExecState<'_>,
+    slots: &mut [Option<Value>],
+    value_types: &[ValueType],
+    call: IndirectCall<'_>,
+) -> Result<(), BaselineError> {
+    let (target, expected) = resolve_indirect(state, slots, &call)?;
+    let call_args = call_arguments(slots, call.arguments)?;
+    let returned = invoke_resolved(state, target, &expected, call_args)?;
+    if returned.len() != call.results.len() {
         return Err(BaselineError::Trap(Trap::HostFailure(
             "baseline indirect call result arity mismatch".into(),
         )));
     }
-    for (slot, value) in results.iter().copied().zip(returned) {
+    for (slot, value) in call.results.iter().copied().zip(returned) {
         check_value_type(&value, value_types[slot as usize])?;
         slots[slot as usize] = Some(value);
     }
     Ok(())
+}
+
+/// `return_call_indirect`. A defined target replaces the frame; any other target is
+/// called here, and its results are this frame's results.
+#[inline(never)]
+fn exec_tail_call_indirect(
+    state: &mut ExecState<'_>,
+    slots: &mut [Option<Value>],
+    call: IndirectCall<'_>,
+) -> Result<OpFlow, BaselineError> {
+    let (target, expected) = resolve_indirect(state, slots, &call)?;
+    let call_args = call_arguments(slots, call.arguments)?;
+    match target {
+        IndirectTarget::Local(local) => Ok(OpFlow::TailCall(local as u32, call_args)),
+        other => {
+            let returned = invoke_resolved(state, other, &expected, call_args)?;
+            if returned.len() != expected.results.0.len()
+                || returned
+                    .iter()
+                    .zip(&expected.results.0)
+                    .any(|(value, expected)| check_value_type(value, *expected).is_err())
+            {
+                return Err(BaselineError::Trap(Trap::HostFailure(
+                    "baseline tail call result does not match the callee".into(),
+                )));
+            }
+            Ok(OpFlow::Return(returned))
+        }
+    }
 }
 
 /// The value of a constant expression that reads globals, with each global read through its handle.

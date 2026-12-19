@@ -616,6 +616,14 @@ pub fn terminator_used_values(terminator: &Terminator) -> Vec<ValueId> {
     match terminator {
         Terminator::Return(values) | Terminator::Branch { values, .. } => values.clone(),
         Terminator::Trap(_) | Terminator::Unreachable => Vec::new(),
+        Terminator::TailCall { arguments, .. } => arguments.clone(),
+        Terminator::TailCallIndirect {
+            operand, arguments, ..
+        } => {
+            let mut all = arguments.clone();
+            all.push(*operand);
+            all
+        }
         Terminator::CondBranch {
             condition,
             then_values,
@@ -1034,6 +1042,19 @@ pub fn map_terminator_operands(terminator: &mut Terminator, mut f: impl FnMut(Va
             }
         }
         Terminator::Trap(_) | Terminator::Unreachable => {}
+        Terminator::TailCall { arguments, .. } => {
+            for value in arguments.iter_mut() {
+                *value = f(*value);
+            }
+        }
+        Terminator::TailCallIndirect {
+            operand, arguments, ..
+        } => {
+            *operand = f(*operand);
+            for value in arguments.iter_mut() {
+                *value = f(*value);
+            }
+        }
         Terminator::CondBranch {
             condition,
             then_values,
