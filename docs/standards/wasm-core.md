@@ -38,7 +38,7 @@ See `feature-registry.toml` for the machine-readable status of each proposal.
 | Exception Handling | Phase 4 | Planned (M10) |
 | Memory64 | Phase 4 | Planned (M10) |
 | Multi-memory | Phase 3 | Planned |
-| Tail call | Phase 4 | Interpreter and baseline; the optimizer refuses |
+| Tail call | Phase 4 | Interpreter, baseline and optimizer; native tier runs them on the baseline |
 | GC | Phase 4 | Planned |
 | Typed Function References | Phase 4 | Planned |
 

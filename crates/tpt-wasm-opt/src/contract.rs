@@ -416,10 +416,22 @@ fn walk_block(
             }
             Terminator::Unreachable => continue,
             Terminator::Branch { .. } | Terminator::CondBranch { .. } => {}
-            // A tail call leaves the function with no successor in this body. The
-            // optimizer refuses a module that contains one before a contract is
-            // checked, so this arm only keeps the match exhaustive.
-            Terminator::TailCall { .. } | Terminator::TailCallIndirect { .. } => continue,
+            // A tail call is a call made as the last act of the frame. Its callee's
+            // effects are recorded as the call's, and the walk ends here: the frame
+            // is gone, so no successor is reached.
+            Terminator::TailCall { function, .. } => {
+                effects.push(Effect::Call(*function));
+                continue;
+            }
+            Terminator::TailCallIndirect {
+                type_index, table, ..
+            } => {
+                effects.push(Effect::CallIndirect {
+                    type_index: *type_index,
+                    table: *table,
+                });
+                continue;
+            }
         }
         // Which successors can actually be taken.
         //
@@ -717,6 +729,8 @@ pub enum ExitKind {
     Return,
     Trap,
     Unreachable,
+    /// The frame is replaced by a tail call, so the function exits through the callee.
+    TailCall,
 }
 
 impl ControlFlowShape {
@@ -727,6 +741,7 @@ impl ControlFlowShape {
             ExitKind::Return => 0,
             ExitKind::Trap => 1,
             ExitKind::Unreachable => 2,
+            ExitKind::TailCall => 3,
         });
         kinds.dedup();
         kinds
@@ -791,11 +806,13 @@ pub fn control_flow_shape(function: &tpt_wasm_ir::IrFunction) -> ControlFlowShap
             continue;
         }
         // A terminator with no successors ends the function. `Unreachable` and
-        // `Trap` are both ends, and so is a `Return`.
+        // `Trap` are both ends, and so is a `Return` or a tail call.
         let kind = match block.terminator {
             tpt_wasm_ir::Terminator::Return(_) => ExitKind::Return,
             tpt_wasm_ir::Terminator::Trap(_) => ExitKind::Trap,
             tpt_wasm_ir::Terminator::Unreachable => ExitKind::Unreachable,
+            tpt_wasm_ir::Terminator::TailCall { .. }
+            | tpt_wasm_ir::Terminator::TailCallIndirect { .. } => ExitKind::TailCall,
             _ => continue,
         };
         exits += 1;
@@ -934,6 +951,73 @@ mod parameter_constants {
         assert_eq!(
             control_flow_shape(&dead_arm).raw_kinds,
             vec![ExitKind::Return]
+        );
+    }
+}
+
+/// A tail call is a call that ends the frame, so the checker must see it as one.
+#[cfg(test)]
+mod tail_calls {
+    use super::*;
+    use tpt_wasm_ir::{BasicBlock, BlockId, IrFunction};
+    use tpt_wasm_types::{FunctionType, ResultType};
+
+    fn function(terminator: Terminator) -> IrFunction {
+        IrFunction {
+            function_type: FunctionType {
+                params: ResultType(Vec::new()),
+                results: ResultType(Vec::new()),
+            },
+            params: Vec::new(),
+            locals: Vec::new(),
+            values: Vec::new(),
+            entry: BlockId(0),
+            blocks: vec![BasicBlock {
+                id: BlockId(0),
+                params: Vec::new(),
+                instrs: Vec::new(),
+                terminator,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_tail_call_is_recorded_as_a_call_and_an_exit_of_its_own() {
+        let tail = function(Terminator::TailCall {
+            function: 3,
+            arguments: Vec::new(),
+        });
+        assert_eq!(trace(&tail), vec![Effect::Call(3)]);
+        assert_eq!(
+            control_flow_shape(&tail).raw_kinds,
+            vec![ExitKind::TailCall]
+        );
+    }
+
+    #[test]
+    fn a_return_is_not_recorded_as_a_call() {
+        let returning = function(Terminator::Return(Vec::new()));
+        assert_eq!(trace(&returning), Vec::<Effect>::new());
+        assert_eq!(
+            control_flow_shape(&returning).raw_kinds,
+            vec![ExitKind::Return]
+        );
+    }
+
+    #[test]
+    fn an_indirect_tail_call_is_recorded_as_an_indirect_call() {
+        let tail = function(Terminator::TailCallIndirect {
+            type_index: 1,
+            table: 0,
+            operand: ValueId(9),
+            arguments: Vec::new(),
+        });
+        assert_eq!(
+            trace(&tail),
+            vec![Effect::CallIndirect {
+                type_index: 1,
+                table: 0
+            }]
         );
     }
 }

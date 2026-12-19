@@ -3,10 +3,9 @@
 
 //! The tail-call files from the spec suite, run through the Core harness.
 //!
-//! `return_call.wast` and `return_call_indirect.wast` pass every directive they contain on `Micro` and
-//! on `Baseline`, with pinned directive counts. Their typed references (`(ref null $t)`) are checked by
-//! the validator and erased before either engine sees them. The optimizer refuses tail calls, and must
-//! keep refusing these files rather than run them.
+//! `return_call.wast` and `return_call_indirect.wast` pass every directive they contain on `Micro`,
+//! `Baseline` and the optimizing engine, with pinned directive counts. Their typed references
+//! (`(ref null $t)`) are checked by the validator and erased before any engine sees them.
 
 use std::collections::HashMap;
 
@@ -91,15 +90,22 @@ fn tail_call_files_pass_every_directive_on_the_baseline() {
 }
 
 #[test]
-fn the_optimizer_refuses_the_tail_call_files() {
+fn tail_call_files_pass_every_directive_on_the_optimizing_engine() {
     for (name, source, _) in FILES {
         let cases = run_core_suite_with(source, EngineMode::Optimizing)
             .unwrap_or_else(|error| panic!("{name}: could not parse: {error}"));
+        let failures: Vec<String> = cases
+            .iter()
+            .filter_map(|case| match &case.outcome {
+                CoreOutcome::Failed(reason) => Some(format!("line {}: {reason}", case.line)),
+                _ => None,
+            })
+            .collect();
         assert!(
-            cases
-                .iter()
-                .any(|case| matches!(case.outcome, CoreOutcome::Failed(_))),
-            "{name}: the optimizer must refuse tail calls"
+            failures.is_empty(),
+            "{name}: {} directive(s) failed on the optimizing engine:\n{}",
+            failures.len(),
+            failures.join("\n")
         );
     }
 }

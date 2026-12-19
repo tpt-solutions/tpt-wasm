@@ -188,22 +188,21 @@ fn the_native_tier_runs_a_module_with_tail_calls_on_the_baseline() {
 }
 
 #[test]
-fn the_optimizer_refuses_tail_calls() {
-    // The optimizing tier does not reason about frames a call replaces, so it refuses the module
-    // at instantiation rather than run it.
-    let source = r#"
+fn the_optimizer_runs_tail_calls() {
+    // The optimizer keeps a tail call as a terminator and checks its contract, so the
+    // optimized module keeps the same frame-replacing behaviour as the original.
+    assert_all_pass_on(
+        r#"
 (module
   (func $count (export "count") (param i32) (result i32)
-    (return_call $count (local.get 0))
+    (if (result i32) (i32.eqz (local.get 0))
+      (then (i32.const 42))
+      (else (return_call $count (i32.sub (local.get 0) (i32.const 1))))
+    )
   )
 )
-(assert_return (invoke "count" (i32.const 1)) (i32.const 1))
-"#;
-    let cases = run_core_suite_with(source, EngineMode::Optimizing).expect("the snippet parses");
-    assert!(
-        cases
-            .iter()
-            .any(|case| matches!(case.outcome, CoreOutcome::Failed(_))),
-        "the optimizer must refuse tail calls: {cases:?}"
+(assert_return (invoke "count" (i32.const 100000)) (i32.const 42))
+"#,
+        EngineMode::Optimizing,
     );
 }

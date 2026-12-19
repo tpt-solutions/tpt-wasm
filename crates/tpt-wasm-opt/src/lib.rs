@@ -138,11 +138,6 @@ pub enum OptimizationError {
         pass: &'static str,
         error: Box<VerificationError>,
     },
-    /// The module contains a tail call. The passes do not reason about frames
-    /// that a call replaces, so the module is refused rather than optimized
-    /// around it. A tier that runs such a module without optimizing it is the
-    /// baseline, not this crate.
-    UnsupportedTailCalls,
 }
 
 impl fmt::Display for OptimizationError {
@@ -150,9 +145,6 @@ impl fmt::Display for OptimizationError {
         match self {
             Self::Verification { pass, error } => {
                 write!(f, "the {pass} pass produced unverifiable IR: {error}")
-            }
-            Self::UnsupportedTailCalls => {
-                write!(f, "the optimizer does not handle tail calls")
             }
             Self::WorkBudgetExceeded { limit } => {
                 write!(
@@ -196,19 +188,6 @@ pub fn optimize(
     optimize_within(module, level, DEFAULT_OPTIMIZATION_WORK)
 }
 
-/// Does any block of the module end in a tail call?
-fn has_tail_calls(module: &IrModule) -> bool {
-    module.functions.iter().any(|function| {
-        function.blocks.iter().any(|block| {
-            matches!(
-                block.terminator,
-                tpt_wasm_ir::Terminator::TailCall { .. }
-                    | tpt_wasm_ir::Terminator::TailCallIndirect { .. }
-            )
-        })
-    })
-}
-
 /// Optimize a module, refusing it if the optimizer would do more than `limit` units of work.
 ///
 /// A unit is one instruction or block of the module, charged for each pass and for each
@@ -219,9 +198,6 @@ pub fn optimize_within(
     level: OptimizationLevel,
     limit: u64,
 ) -> Result<OptimizationOutcome, OptimizationError> {
-    if has_tail_calls(module) {
-        return Err(OptimizationError::UnsupportedTailCalls);
-    }
     let mut spent: u64 = 0;
     let (instructions_before, blocks_before) = size_of(module);
     if level == OptimizationLevel::None {
