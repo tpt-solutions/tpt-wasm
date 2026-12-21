@@ -7,6 +7,8 @@ changes can appear in any `0.x` release.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - A machine IR between the verified IR and native code (`f8b2699`), which every target's encoder

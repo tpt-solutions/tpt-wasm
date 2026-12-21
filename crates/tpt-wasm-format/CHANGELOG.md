@@ -7,6 +7,8 @@ changes can appear in any `0.x` release.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The structural `Module` and its parts: functions, imports, exports, tables, memories, globals,

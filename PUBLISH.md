@@ -6,6 +6,36 @@ uploads to crates.io, and the release workflow only attaches the release bundle 
 **Publishing cannot be undone.** A published version can be yanked but not deleted, and the crate
 names stay taken. Run the publish steps only after the pre-flight checks pass on a committed tree.
 
+## Release tracker
+
+Release: `tpt-wasm` `v0.1.0`. Changelogs are cut to `[0.1.0] - 2026-12-22`.
+
+| # | Crate | Status | Published |
+|---|---|---|---|
+| 1 | `tpt-wasm-types` | pending | |
+| 2 | `tpt-wasm-capability` | pending | |
+| 3 | `tpt-wasm-format` | pending | |
+| 4 | `tpt-wasm-resource` | pending | |
+| 5 | `tpt-wasm-semantics` | pending | |
+| 6 | `tpt-wasm-decode` | pending | |
+| 7 | `tpt-wasm-validate` | pending | |
+| 8 | `tpt-wasm-micro` | pending | |
+| 9 | `tpt-wasm-ir` | pending | |
+| 10 | `tpt-wasm-codegen` | pending | |
+| 11 | `tpt-wasm-opt` | pending | |
+| 12 | `tpt-wasm-jit` | pending | |
+| 13 | `tpt-wasm-aot` | pending | |
+| 14 | `tpt-wasm-runtime` | pending | |
+| 15 | `tpt-wasm-host` | pending | |
+| 16 | `tpt-wasm-wasi` | pending | |
+| 17 | `tpt-wasm-spec` | pending | |
+| 18 | `tpt-wasm-verify` | pending | |
+| 19 | `tpt-wasm-component` | pending | |
+| 20 | `tpt-wasm` | pending | |
+| 21 | `tpt-wasm-cli` | pending | |
+
+Status values: `pending`, `published`, `failed` (with the error noted under the table).
+
 ## 1. Scope
 
 21 crates are published. All are at version `0.1.0`, inherited from `[workspace.package]`.

@@ -7,6 +7,8 @@ changes can appear in any `0.x` release.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The verification ladder, `VerificationLevel`, with levels V0 (type invariants) through V6 (machine-code

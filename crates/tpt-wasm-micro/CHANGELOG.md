@@ -7,6 +7,8 @@ changes can appear in any `0.x` release.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The Micro Interpreter, as the reference machine for the implemented MVP core (`d1d0e56`).

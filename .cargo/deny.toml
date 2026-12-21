@@ -20,6 +20,10 @@ confidence-threshold = 0.8
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Workspace path dependencies are wildcards by cargo-deny's definition. They are not published
+# versions, and the publish-facing manifests name them by path only (see PUBLISH.md section 4).
+# Registry wildcards stay denied.
+allow-wildcard-paths = true
 highlight = "all"
 
 [sources]
