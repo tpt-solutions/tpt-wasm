@@ -18,5 +18,5 @@ tpt-wasm-semantics.workspace = true
 tpt-wasm-ir.workspace = true
 
 [dev-dependencies]
-tpt-wasm-format.workspace = true
-tpt-wasm-validate.workspace = true
+tpt-wasm-format = { path = "../tpt-wasm-format" }
+tpt-wasm-validate = { path = "../tpt-wasm-validate" }

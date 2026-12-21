@@ -17,9 +17,9 @@ tpt-wasm-types.workspace = true
 tpt-wasm-ir.workspace = true
 
 [dev-dependencies]
-tpt-wasm-format.workspace = true
-tpt-wasm-validate.workspace = true
-tpt-wasm-micro.workspace = true
-tpt-wasm-codegen.workspace = true
-tpt-wasm-runtime.workspace = true
-tpt-wasm-decode.workspace = true
+tpt-wasm-format = { path = "../tpt-wasm-format" }
+tpt-wasm-validate = { path = "../tpt-wasm-validate" }
+tpt-wasm-micro = { path = "../tpt-wasm-micro" }
+tpt-wasm-codegen = { path = "../tpt-wasm-codegen" }
+tpt-wasm-runtime = { path = "../tpt-wasm-runtime" }
+tpt-wasm-decode = { path = "../tpt-wasm-decode" }

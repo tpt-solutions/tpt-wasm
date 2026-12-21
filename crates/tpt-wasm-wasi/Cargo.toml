@@ -20,4 +20,4 @@ tpt-wasm-runtime = { path = "../tpt-wasm-runtime", version = "0.1.0", default-fe
 tpt-wasm-host.workspace = true
 
 [dev-dependencies]
-tpt-wasm-format.workspace = true
+tpt-wasm-format = { path = "../tpt-wasm-format" }

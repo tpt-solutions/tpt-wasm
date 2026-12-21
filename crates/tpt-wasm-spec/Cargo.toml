@@ -23,7 +23,7 @@ wast = { version = "264", default-features = false, features = ["wasm-module"] }
 # so it needs the format types the encoder consumes. Not a normal dependency: the
 # harness lives in `tests/`, and nothing in the library uses it.
 [dev-dependencies]
-tpt-wasm-format.workspace = true
+tpt-wasm-format = { path = "../tpt-wasm-format" }
 
 [features]
 # Runs the Core suite on the native tier as well, through the runtime's jit feature.

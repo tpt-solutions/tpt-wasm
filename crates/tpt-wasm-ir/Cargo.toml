@@ -18,4 +18,4 @@ tpt-wasm-types.workspace = true
 tpt-wasm-validate.workspace = true
 
 [dev-dependencies]
-tpt-wasm-micro.workspace = true
+tpt-wasm-micro = { path = "../tpt-wasm-micro" }

@@ -20,4 +20,4 @@ tpt-wasm-capability.workspace = true
 tpt-wasm-resource.workspace = true
 
 [dev-dependencies]
-tpt-wasm-format.workspace = true
+tpt-wasm-format = { path = "../tpt-wasm-format" }
