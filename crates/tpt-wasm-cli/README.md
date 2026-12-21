@@ -11,7 +11,7 @@ binary named `tpt-wasm`, a thin layer over the [`tpt-wasm`](../tpt-wasm) embeddi
 | `tpt-wasm inspect [--capabilities] <module.wasm>` | Print a module's counts, imports and exports. Decodes only. With `--capabilities`, print the grants the module needs, as TOML: one `[[import]]` per import. |
 | `tpt-wasm run [--mode <mode>] <module.wasm> <export> [args...]` | Instantiate a module and call an export. Prints the results, one per line. |
 | `tpt-wasm diff <module.wasm> <export> [args...]` | Run the call on every engine mode and report any that disagree with Micro. |
-| `tpt-wasm replay <trace> <module.wasm>` | Re-run a recorded call, feeding the recorded host effects back instead of calling any capability. Checks the result and that every recorded effect was used. |
+| `tpt-wasm replay <trace> <module.wasm> [--policy <file>]` | Re-run a recorded call, feeding the recorded host effects back instead of calling any capability. Checks the result and that every recorded effect was used. With `--policy`, a TOML file of granted capabilities is checked first: every recorded effect must be granted with the permission its operation needs, or the replay is refused before anything runs. |
 | `tpt-wasm --version` | Print the version. |
 
 Engine modes are `micro` (the default and reference), `baseline`, `optimizing` and `jit`.

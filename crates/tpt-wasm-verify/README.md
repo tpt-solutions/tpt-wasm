@@ -20,7 +20,7 @@ records which levels are checked by executable code and which are still proof ob
 
 > Status: the V0 checker and the initial V4 IR projection are executable Rust. The proof
 > assistant work and the full V1–V4 properties are pending. V5 covers the IR transformations
-> in `tpt-wasm-opt`. V6 needs native code generation, which is not yet implemented.
+> in `tpt-wasm-opt`. V6 is a proof skeleton. Native code generation now exists in `tpt-wasm-jit`, but the refinement proof that links the IR to machine code is not written.
 
 ## Main items
 

@@ -12,7 +12,7 @@ Wasm → TPT IR (tpt-wasm-ir) → baseline lowering → BaselineFunction → exe
 
 > **Status.** The baseline lowers the straight-line MVP instruction set and the structured control
 > flow the IR represents, and runs it through a host boundary, with shared memories, tables, and
-> globals across instances. **This crate does not emit machine code.** `TargetArch` names the
+> globals across instances, and runs tail calls and multi-value block types. **This crate does not emit machine code.** `TargetArch` names the
 > planned targets (`X86_64`, `Aarch64`, `Riscv64`) for the code generation that `tpt-wasm-jit`
 > provides in part. Use `EngineMode::Jit` in `tpt-wasm-runtime` for native code.
 

@@ -49,9 +49,9 @@ A function whose parameters and result are `i32`, `i64`, `f32`, or `f64`, and wh
   exported (so no other instance can write it). The index and the slot's signature are checked
   in the order Micro checks them, and each slot must hold a function compiled in the same module;
 - unconditional and conditional branches, including loops, and a return.
+- **Tail calls** replace the caller's frame. A tail call hands its callee and arguments to the caller, which runs the callee in its own place before it returns, so a chain of tail calls runs at the depth of one call. This is compiled on x86-64, AArch64, and RISC-V 64.
 
-Everything else is refused with `JitError::Unsupported`. That includes a function with more than one
-result, calls through an imported or exported table, a `memory.grow` of a memory that is not reserved
+Everything else is refused with `JitError::Unsupported`. That includes calls through an imported or exported table, a `memory.grow` of a memory that is not reserved
 (a memory whose maximum is above 256 pages, or none), and frames larger than the encoder's limit. A
 function that calls one of those is refused too. A single function compiled with `compile` on its own
 cannot call anything, since a call needs the module it belongs to.

@@ -36,7 +36,7 @@ filesystem, no sockets, no clock, no random source, and no POSIX interface.
 - **`RecordReplay`**. Each invocation returns the result recorded in a log supplied with
   `install_replay`, in order, and never calls the capability implementation. A request that does
   not match the next recorded entry is refused with `HostError::ReplayMismatch`. A request after the
-  end of the log is `HostError::ReplayExhausted`.
+  end of the log is `HostError::ReplayExhausted`. `Host::replay_remaining` reports how many recorded entries a replay did not use.
 
 ## Example
 

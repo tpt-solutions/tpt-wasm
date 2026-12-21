@@ -84,7 +84,7 @@ The full walkthrough, including engine modes and capabilities, is in
 
 ## Status
 
-**Architecture / greenfield implementation.** Targeting WebAssembly Core 3.0.
+**Implementation in progress.** Targets WebAssembly Core 3.0. The vendored Core suite passes on every engine. Several proposals are partial; [docs/standards/compat.md](docs/standards/compat.md) records the status of each one.
 
 See [todo.md](todo.md) for the full milestone tracker (M0–M10).
 
@@ -106,8 +106,13 @@ See [todo.md](todo.md) for the full milestone tracker (M0–M10).
 | `tpt-wasm-verify` | Verification infrastructure |
 | `tpt-wasm-ir` | TPT intermediate representation |
 | `tpt-wasm-codegen` | Baseline code generation |
+| `tpt-wasm-opt` | Optimizing passes over the IR |
 | `tpt-wasm-jit` | JIT compiler |
 | `tpt-wasm-aot` | AOT compiler |
+| `tpt-wasm-component` | Component Model layer (partial) |
+| `tpt-wasm-oracle` | Differential oracle: Micro against the other engines |
+| `tpt-wasm-spec` | Harness for the official WebAssembly spec tests |
+| `tpt-wasm-playground` | Browser playground built on the `wasm32` facade |
 | `tpt-wasm` | Public embedding API |
 | `tpt-wasm-cli` | Command-line interface |
 

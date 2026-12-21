@@ -45,6 +45,8 @@ interpreter runs, in values, traps, memory effects, global effects, and the orde
 The `execution`, `instr`, `machine`, and `store` modules hold the types above in full.
 Profiling is switched on with `Machine::enable_profiling`.
 
+The interpreter also runs multi-value block types, tail calls, typed function references, and rec groups. Exception handling runs here too, when the runtime enables it.
+
 ## Where it fits
 
 ```

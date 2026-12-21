@@ -38,6 +38,7 @@ last, so install each name once.
 - `bind(import, capability, operation, function_type)` attaches an import to a capability
   operation, with an explicit `FunctionType`.
 - `bind_function` binds a Preview 1 function label (see `Preview1Function`) in the same way.
+- `define_guarded` defines the imports with a `CallGuard`, which decides each call before it runs.
 - `define(&mut linker)` adds every binding to a `tpt_wasm_runtime::Linker`.
 - `binding(import)` and `bindings()` report what has been bound.
 

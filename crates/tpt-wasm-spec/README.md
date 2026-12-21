@@ -21,6 +21,7 @@ time, so a run is reproducible and works offline.
 - **Core suite.** The vendored core test files run through the decoder, validator, and
   runtime on each execution backend. `run_core_suite` uses the default backend and
   `run_core_suite_with` chooses one.
+- **Proposal suites.** Vendored files for multi-value, tail calls, exception handling, reference types, bulk memory, and multi-memory run on the engines that support them. Their directive counts are pinned in this crate's tests.
 
 A directive the harness does not interpret becomes a skipped case rather than an error, so a
 file that mixes binary and text modules still reports the parts that are covered.

@@ -153,7 +153,7 @@ The facade does not re-export the compiler crates, the formal model, or the veri
 
 | Area | Status |
 |---|---|
-| Binary decoding, validation, instantiation, calls | Implemented for the MVP core and the reference-type, bulk-memory, and table features listed in `Features` |
+| Binary decoding, validation, instantiation, calls | Implemented for the MVP core and the proposals listed in `Features`: reference types, typed function references, bulk memory, multi-value, multi-memory, tail calls, rec groups, and exception handling (off by default) |
 | Core spec suite | The vendored upstream suite runs on the interpreter and the compiled backends |
 | Baseline and optimizing modes | Run the implemented IR subset |
 | Native code (`Jit` mode) | A subset of the IR compiles to x86-64, AArch64, and RISC-V 64 machine code; everything else runs on the baseline |

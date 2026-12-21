@@ -262,7 +262,7 @@ Both checks agree with Micro after these corrections: `state_validation.rs` runs
 and globals of the Wasm model (300 bodies), and `global_validation.rs` runs the lowered
 globals through the IR (300 bodies).
 
-Not yet covered by a translation check: control flow, calls, the
+Control flow is covered by the diamond and nested translation checks below. Not yet covered by a translation check: calls, the
 `i64` division and remainder (the model omits them), and the overflowing `INT_MIN / -1`,
 which the model does not trap on.
 

@@ -88,6 +88,8 @@ The optimization passes in `tpt-wasm-opt` are written against these rules.
 cargo test -p tpt-wasm-ir
 ```
 
+Lowering also covers multi-value block types, typed function references, and tail calls, which are the `TailCall` and `TailCallIndirect` terminators.
+
 Lowering is exercised by the core spec suite through the baseline backend, and by the differential
 harness, which compares the backends on generated programs. The verifier has its own tests for the
 rules above.

@@ -49,9 +49,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Typed references and table instructions, as the feature set in `tpt-wasm-runtime` describes.
 - Errors are returned as `DecodeError` and `EncodeError`. Decoding a hostile input does not panic.
 
-`encode` does not yet write the exception-handling tag section. A module with tags is refused with
-`EncodeError::UnsupportedFeature("tags")`, so a round trip is only guaranteed for modules without
-tags.
+Tag sections are decoded and encoded, so a module with tags round-trips.
 
 ## Testing
 

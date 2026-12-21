@@ -44,6 +44,7 @@ asks for this type, so an unvalidated module cannot be passed to the compilers.
 - Types of every instruction in every function body, including the operand stack and control
   frames of structured control flow.
 - Index spaces: functions, types, tables, memories, globals, tags, elements, and data segments.
+- Rec groups, typed function references with subtyping, tail calls, multi-value block types, and the exception-handling rules, which the runtime refuses unless it enables them.
 - Constant expressions in initializers.
 - Imports and exports, and the start function.
 - Reference types, table instructions, bulk memory, and element and data segment rules, as the
