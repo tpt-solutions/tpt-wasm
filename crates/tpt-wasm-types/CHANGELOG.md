@@ -17,6 +17,12 @@ changes can appear in any `0.x` release.
 - `ValueType::is_mvp_numeric` and `ValueType::is_supported` for classifying types.
 - `Trap::DeadlineExceeded`, for a call that runs past its wall-clock limit (`462811d`).
 - `GuestMemory`, the trait for reading and writing a module's linear memory (`5260cc0`).
+- Rec group and typed reference types (`ea57c83`, `4141f7d`).
+- The `exnref` value type (`62416f8`).
+
+### Changed
+
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

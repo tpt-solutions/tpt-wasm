@@ -16,12 +16,14 @@ changes can appear in any `0.x` release.
 - `ControlledFilesystem`, an in-memory filesystem reachable only through a grant (`d1d0e56`).
 - `NetworkPolicy` (`Prohibited` by default), enforced by `check_network` (`d1d0e56`).
 - `WasiAdapter`, the binding facade that `tpt-wasm-wasi` wraps (`d1d0e56`).
+- A text trace format and `Host::replay_remaining` (`3b76ac6`).
 
 ### Changed
 
 - The crate forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
 - The README describes the execution modes, the replay rules, and the network policy as the code
   implements them (`1a44794`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

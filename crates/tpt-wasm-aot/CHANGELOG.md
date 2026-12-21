@@ -22,6 +22,7 @@ changes can appear in any `0.x` release.
 ### Changed
 
 - Module artifact format version 5 stores several results per function (`19f8ec5`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Fixed
 

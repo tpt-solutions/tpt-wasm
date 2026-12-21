@@ -36,16 +36,23 @@ changes can appear in any `0.x` release.
 - Work budgets for verification and optimization, `max_verification_work` and
   `max_optimization_work` (`33ae36a`, `3b720b4`), and a host-stack check in `Engine::new`
   (`3b720b4`).
+- Tail calls on the interpreter, gated by `Features::tail_call`, which is off by default (`4655844`).
+- Exception handling, gated by `Features::exception_handling`, which is off by default (`62416f8`).
+- Rec groups and typed function references (`ea57c83`).
 
 ### Changed
 
 - Refusal messages are owned strings, so they do not leak (`a50d65e`).
 - A registry of baseline copies is freed with its engine (`a1a7d8d`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
+- The optional `jit` feature depends on `windows-sys` 0.101 (`0f2e890`).
 
 ### Fixed
 
 - A 100,000-level nesting test is gated under Miri (`04a1fa8`).
 - Baseline traps match the interpreter and the spec suite (`2ea6a32`).
+- Arguments are checked before baseline code runs (`23214da`).
+- Refusal messages from codegen and the runtime are consistent, with `baseline:` and `optimizing:` prefixes (`0e688ac`).
 
 ### Notes
 

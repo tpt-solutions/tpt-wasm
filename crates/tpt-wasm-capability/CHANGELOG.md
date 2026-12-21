@@ -22,6 +22,7 @@ changes can appear in any `0.x` release.
 
 - The crate forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
 - The README describes the grant model and the check order (`1a44794`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

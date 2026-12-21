@@ -19,6 +19,15 @@ changes can appear in any `0.x` release.
   (`e165275`), and several tables (`f20f7c3`).
 - Extended constant expressions (`4770329`).
 - Spectest memory and globals, with `global.get` allowed in constant expressions (`eab5fdc`).
+- Rec groups (`ea57c83`).
+- Typed function references, with subtyping (`4141f7d`).
+- Tail calls, whose callee's results must equal the caller's (`4655844`).
+- Multi-value block types (`2723912`).
+- Exception handling and tag validation (`62416f8`, `755b0dc`).
+
+### Changed
+
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Fixed
 

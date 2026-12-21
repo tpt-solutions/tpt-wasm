@@ -25,12 +25,16 @@ changes can appear in any `0.x` release.
 - Block parameters and locals kept in registers, and callee-saved registers on x86-64 (`db7c1cb`,
   `490108a`, `fb4b8d0`, `cd2178c`, `27d4981`).
 - Leaf functions save and restore callee-saved registers, with a test (`7b4373b`).
+- Native tail calls on x86-64: a tail call replaces the caller's frame, so a chain runs at the depth of one call (`f16eae9`).
+- Native tail calls on AArch64 and RISC-V, with the same sequence as x86-64.
+- The machine IR's interpreter runs tail calls (`982870a`).
 
 ### Changed
 
 - Native stack is bounded per caller, not per module (`b7380bb`).
 - Native code for the function set is documented and reviewed against the code (`c0c288a`).
 - The README now describes the supported subset, the refusals, and the safety boundary.
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Removed
 

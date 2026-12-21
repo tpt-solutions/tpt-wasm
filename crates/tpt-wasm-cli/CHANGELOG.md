@@ -10,6 +10,14 @@ changes can appear in any `0.x` release.
 ### Added
 
 - The `tpt-wasm` binary. It prints its version (`48cb533`).
+- The `validate`, `inspect`, `run` and `diff` subcommands (`e53fbca`).
+- `inspect --capabilities` prints the minimal capability grants as TOML, and `replay` re-runs a recorded trace (`9d7d7ef`).
+- `replay --policy` gates a replay on a TOML capability policy (`abd1408`).
+- `.wat` text modules are accepted as input (`13c5ee9`).
+
+### Changed
+
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

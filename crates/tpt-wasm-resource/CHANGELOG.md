@@ -17,3 +17,4 @@ changes can appear in any `0.x` release.
 
 - Forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
 - The README states the handle rules: no pointers cross the boundary (`1a44794`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).

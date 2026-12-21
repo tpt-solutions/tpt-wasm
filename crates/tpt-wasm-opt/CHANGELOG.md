@@ -21,16 +21,19 @@ changes can appear in any `0.x` release.
 - Translation validation of nested programs against the Micro engine, and of loops, with fuel
   (`784e8a4`, `8dded6d`), and a proof of the diamond shape (`e045fe5`).
 - `optimize_within`, with a per-module work budget (`6c2345b`).
-
-### Fixed
-
-- A merged block keeps the parameters another block reads (`53c35bc`).
-- The contract walk runs without host-stack recursion and merges blocks in linear time (`e412516`).
+- Tail calls are optimized and kept as terminators, and the contract checker records them as exits (`35420dc`, `982870a`).
 
 ### Changed
 
 - Under Miri, the generated programs are sampled down to a handful of cases (`395f7ab`,
   `f8fa7c8`, `e677866`, `3eefe42`, `785b92d`, `cc8be5b`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
+
+### Fixed
+
+- A merged block keeps the parameters another block reads (`53c35bc`).
+- The contract walk runs without host-stack recursion and merges blocks in linear time (`e412516`).
+- The contract checker follows block parameters and constant branches; optimized functions with multi-value blocks were refused before (`c0d9a2c`).
 
 ### Notes
 

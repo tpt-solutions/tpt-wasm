@@ -29,11 +29,13 @@ changes can appear in any `0.x` release.
   (`bee8d3a`). Lowered imports pass compound values directly (`ee51d4b`) and return strings and
   lists through linear memory on the interpreter (`5f5e893`).
 - `Imports`, `ComponentValue`, `ComponentType`, and `ComponentError`.
+- Type aliases of scalar-only instance types, with dispatch tests (`1db9d28`).
 
 ### Changed
 
 - A consumer that does not share the lowered import's memory is refused (`2b4f4ee`).
 - `b7986b5`: an inline export can name a memory, so consumers share it.
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

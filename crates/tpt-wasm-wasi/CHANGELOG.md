@@ -19,11 +19,13 @@ changes can appear in any `0.x` release.
 - `fd_pread`, `fd_pwrite`, `fd_filestat_set_size`, and `fd_fdstat_set_rights` (`b79b34f`).
 - Usage of the granted trees reported as the allocation statistic beyond linear memory (`00959cf`).
 - The binding facade, `WasiAdapter`, which `tpt-wasm-wasi` wraps from `tpt-wasm-host` (`d1d0e56`).
+- Embedders can gate Preview 1 calls with a per-call guard (`6bc239f`).
 
 ### Changed
 
 - Links and file timestamps are refused with `ENOTSUP`, and only empty descriptor flags are accepted
   (`8bdbd26`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

@@ -16,6 +16,10 @@ changes can appear in any `0.x` release.
 - `check` (which reports what was compared), `differential_check`, `agree`, `Verdict`, and
   `CallOutcome`.
 
+### Changed
+
+- The minimum supported Rust version is 1.88 (`2d0180b`).
+
 ### Fixed
 
 - Memory is capped, so fuzzed declarations cannot exhaust the host (`fcaf3a9`).

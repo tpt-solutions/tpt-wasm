@@ -23,10 +23,17 @@ changes can appear in any `0.x` release.
 - A differential harness over 2,000 generated modules, comparing both backends (`e598072`).
 - Extended constant expressions and passive data segments (`4770329`, `2ea6a32`).
 - Externref tables and segments on the interpreter (`e165275`).
+- The six multi-value spec files run in the all-engine Core suite (`9fd57b0`).
+- The tail-call spec files, vendored and run on every engine, including the native tier on x86-64, AArch64 and RISC-V (`db7c297`, `abfc7d3`, `f16eae9`).
+- `return_call`, `return_call_indirect` and `try_table` run on the interpreter (`20e70b0`).
+- `tag.wast`, `throw.wast` and `throw_ref.wast` run on the interpreter (`10a277b`, `58fc20b`).
+- Exception-handling snippet tests through the Core harness, with `assert_exception` and `assert_unlinkable` (`62416f8`).
 
 ### Changed
 
 - Global and memory spectest definitions allow `global.get` and trap on bad segments (`eab5fdc`).
+- The `wast` parser the harness depends on is version 264 (`9efe232`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

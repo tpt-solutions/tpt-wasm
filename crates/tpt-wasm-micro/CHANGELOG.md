@@ -19,15 +19,22 @@ changes can appear in any `0.x` release.
   `Trap::DeadlineExceeded` (`462811d`).
 - Profiling of each call, and host memory lent to host functions (`5260cc0`).
 - Instruction byte offsets and DWARF line tables for source positions (`d01d034`).
-
-### Fixed
-
-- The core control-flow and numeric-operation suite found and fixed interpreter bugs (`52d82a5`).
+- Multi-value block types on the interpreter (`2723912`).
+- Tail calls on the interpreter, which replace the frame (`4655844`).
+- Exception handling on the interpreter: `exnref`, `throw`, `throw_ref`, `try_table` and tags, off by default (`62416f8`).
+- Typed function references, checked by the validator and run by the interpreter (`4141f7d`).
+- Rec group identity in the store (`ea57c83`).
 
 ### Changed
 
 - Forbids `unsafe` code with `#![forbid(unsafe_code)]` (`8cf57d9`).
 - The README describes the design invariants and the step-by-step execution model.
+- The minimum supported Rust version is 1.88 (`2d0180b`).
+
+### Fixed
+
+- The core control-flow and numeric-operation suite found and fixed interpreter bugs (`52d82a5`).
+- Linking checks each import's kind against the export it resolves to; a table import previously accepted a memory (`62416f8`).
 
 ### Notes
 

@@ -22,11 +22,15 @@ changes can appear in any `0.x` release.
 - Cross-instance calls (`2119813`) and modules with more than one memory (`808f5e3`).
 - `lower_and_verify` and `verify_module`, with `VerifiedIrModule` and an `IrVerificationCertificate`.
 - `verify_module_within`, with the `DEFAULT_VERIFICATION_WORK` budget (`e96ef83`).
+- Multi-value block types are lowered, and a block's parameters are handed to its body (`be759b1`).
+- Tail calls are lowered as terminators; a host callee lowers as a host call and a return (`982870a`).
+- Typed function references and rec groups are carried through lowering (`4141f7d`, `ea57c83`).
 
 ### Changed
 
 - Verification work is bounded, and the dominance walk follows defined values (`e96ef83`).
 - Predecessor lists are built once and branch targets are indexed (`498a709`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

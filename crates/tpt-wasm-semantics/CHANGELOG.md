@@ -20,6 +20,8 @@ changes can appear in any `0.x` release.
 
 - The README states the model's role: a verification artifact that is checked against the other
   implementations by `tpt-wasm-verify`, not a runtime (`1a44794`).
+- The reference value model covers `exnref` (`62416f8`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Notes
 

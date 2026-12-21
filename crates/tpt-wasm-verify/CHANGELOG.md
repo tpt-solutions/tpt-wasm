@@ -18,6 +18,11 @@ changes can appear in any `0.x` release.
   structured control flow, memory, globals, calls, and tables (`b3216ac`).
 - Projection of table instructions (`63f1cc9`), bulk memory (`8300d50`), and `table.get` and
   `table.set` (`aefc6b3`).
+- The formal-model projection refuses tail-call terminators as unsupported (`982870a`).
+
+### Changed
+
+- The minimum supported Rust version is 1.88 (`2d0180b`).
 
 ### Fixed
 

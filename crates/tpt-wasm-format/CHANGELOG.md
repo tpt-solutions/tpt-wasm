@@ -15,7 +15,9 @@ changes can appear in any `0.x` release.
 - The data count section and passive data segments (`2ea6a32`).
 - `debug_line`: a parser for DWARF line tables with `LineTable::lookup`, which maps an address to a
   source position (`d01d034`).
+- Rec group identity is carried by each module type (`ea57c83`).
 
 ### Changed
 
 - The README describes the format's role between the decoder and the validator (`1a44794`).
+- The minimum supported Rust version is 1.88 (`2d0180b`).
