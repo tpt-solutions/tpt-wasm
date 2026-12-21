@@ -42,7 +42,7 @@ memory64           = false
 # native tier. Still partial: the native tier compiles a function only when it touches memory 0, the rest run on
 # the baseline, and the multi-memory programs are not yet fuzzed.
 multi_memory       = "partial"
-tail_call          = false
+tail_call          = true
 relaxed_simd       = false
 
 # Phase 2
@@ -436,10 +436,11 @@ verified = false
 notes = "All 41 vendored multi-memory spec files pass every directive on the interpreter, the baseline, the optimizing engine and the native tier, with pinned directive counts (crates/tpt-wasm-spec/tests/multi_memory.rs). Store-to-load forwarding keys each access by its memory (crates/tpt-wasm-runtime/tests/store_forwarding.rs). Not yet differential evidence: no random multi-memory programs are compared against the interpreter."
 
 [evidence.tail_call]
-tested = false
+tested = true
 fuzzed = false
 differential = false
 verified = false
+notes = "return_call and return_call_indirect (crates/tpt-wasm-spec/testdata/tail-call/) pass every directive on the interpreter, the baseline, the optimizing engine and the native tier, on x86-64, AArch64 and RISC-V under QEMU (crates/tpt-wasm-spec/tests/tail_call_files.rs). Native tail calls are checked for depth and traps in crates/tpt-wasm-jit/tests/tail_calls.rs. Not fuzzed or differential: no generated programs carry tail calls yet."
 
 [evidence.relaxed_simd]
 tested = false

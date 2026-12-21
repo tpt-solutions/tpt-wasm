@@ -138,9 +138,9 @@ The 41 files in `multi-memory/` are copied unmodified from `test/core/multi-memo
 
 The six files in `multi-value/` (`block.wast`, `br.wast`, `fac.wast`, `func.wast`, `if.wast`, `loop.wast`) are copied unmodified from `test/core` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, fetched as raw bytes over HTTPS. `tests/multi_value.rs` runs them on every engine (the interpreter, the baseline and the optimizing tier) and pins every directive kind. The `assert_invalid` directives are skipped, as in every suite.
 
-## Tail calls (interpreter only)
+## Tail calls (every engine)
 
-`tail-call/return_call.wast` and `tail-call/return_call_indirect.wast` are copied unmodified from `test/core` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, fetched as raw bytes over HTTPS. They are registered in `tests/tail_call_files.rs`: every directive passes on the interpreter, and the baseline refuses both files. They use typed function references (`(ref null $t)`), which the validator checks and the runtime then erases to `funcref`. `tests/tail_call.rs` covers the same instructions with plain function types.
+`tail-call/return_call.wast` and `tail-call/return_call_indirect.wast` are copied unmodified from `test/core` in the spec repository at revision `608711107b7f1edb13efd57b7d79b49477462d36`, fetched as raw bytes over HTTPS. They are registered in `tests/tail_call_files.rs`: every directive passes on the interpreter, the baseline, the optimizing engine and the native tier (x86-64, AArch64 and RISC-V under QEMU). They use typed function references (`(ref null $t)`), which the validator checks and the runtime then erases to `funcref`. `tests/tail_call.rs` covers the same instructions with plain function types.
 
 ## Exception handling (not yet a suite)
 
