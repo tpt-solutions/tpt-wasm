@@ -12,27 +12,33 @@ Release: `tpt-wasm` `v0.1.0`. Changelogs are cut to `[0.1.0] - 2026-12-22`.
 
 | # | Crate | Status | Published |
 |---|---|---|---|
-| 1 | `tpt-wasm-types` | pending | |
-| 2 | `tpt-wasm-capability` | pending | |
-| 3 | `tpt-wasm-format` | pending | |
-| 4 | `tpt-wasm-resource` | pending | |
-| 5 | `tpt-wasm-semantics` | pending | |
-| 6 | `tpt-wasm-decode` | pending | |
-| 7 | `tpt-wasm-validate` | pending | |
-| 8 | `tpt-wasm-micro` | pending | |
-| 9 | `tpt-wasm-ir` | pending | |
-| 10 | `tpt-wasm-codegen` | pending | |
-| 11 | `tpt-wasm-opt` | pending | |
-| 12 | `tpt-wasm-jit` | pending | |
-| 13 | `tpt-wasm-aot` | pending | |
-| 14 | `tpt-wasm-runtime` | pending | |
-| 15 | `tpt-wasm-host` | pending | |
-| 16 | `tpt-wasm-wasi` | pending | |
-| 17 | `tpt-wasm-spec` | pending | |
-| 18 | `tpt-wasm-verify` | pending | |
-| 19 | `tpt-wasm-component` | pending | |
-| 20 | `tpt-wasm` | pending | |
-| 21 | `tpt-wasm-cli` | pending | |
+| 1 | `tpt-wasm-types` | published | 2026-12-22 |
+| 2 | `tpt-wasm-capability` | published | 2026-12-22 |
+| 3 | `tpt-wasm-format` | published | 2026-12-22 |
+| 4 | `tpt-wasm-resource` | published | 2026-12-22 |
+| 5 | `tpt-wasm-semantics` | published | 2026-12-22 |
+| 6 | `tpt-wasm-decode` | published | 2026-12-22 |
+| 7 | `tpt-wasm-validate` | published | 2026-12-22 |
+| 8 | `tpt-wasm-micro` | published | 2026-12-22 |
+| 9 | `tpt-wasm-ir` | published | 2026-12-22 |
+| 10 | `tpt-wasm-codegen` | published | 2026-12-22 |
+| 11 | `tpt-wasm-opt` | published | 2026-12-22 |
+| 12 | `tpt-wasm-jit` | published | 2026-12-22 |
+| 13 | `tpt-wasm-aot` | published | 2026-12-22 |
+| 14 | `tpt-wasm-runtime` | published | 2026-12-22 |
+| 15 | `tpt-wasm-host` | published | 2026-12-22 |
+| 16 | `tpt-wasm-wasi` | published | 2026-12-22 |
+| 17 | `tpt-wasm-spec` | published | 2026-12-22 |
+| 18 | `tpt-wasm-verify` | published | 2026-12-22 |
+| 19 | `tpt-wasm-component` | published | 2026-12-22 |
+| 20 | `tpt-wasm` | published | 2026-12-22 |
+| 21 | `tpt-wasm-cli` | published | 2026-12-22 |
+
+All 21 crates are published at `0.1.0`, confirmed on crates.io on 2026-12-22.
+
+crates.io's new-crate rate limit (HTTP 429) applied after the first five crates and again for
+each crate after `tpt-wasm-decode`, roughly one new crate every ten minutes. Each rate-limited
+publish failed before upload and was retried after the window it named. No crate was uploaded twice.
 
 Status values: `pending`, `published`, `failed` (with the error noted under the table).
 
