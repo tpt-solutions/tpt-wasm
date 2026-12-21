@@ -31,7 +31,7 @@ use crate::shared::{check_environment, trap_status, widest_call, Environment};
 use crate::{
     JitError, STATUS_CALL_DEPTH, STATUS_DIVIDE_BY_ZERO, STATUS_GLOBAL_OUT_OF_BOUNDS,
     STATUS_INDIRECT_TYPE_MISMATCH, STATUS_INVALID_CONVERSION, STATUS_MEMORY_OUT_OF_BOUNDS,
-    STATUS_NULL_REFERENCE, STATUS_OVERFLOW, STATUS_TABLE_OUT_OF_BOUNDS,
+    STATUS_NULL_REFERENCE, STATUS_OVERFLOW, STATUS_TABLE_OUT_OF_BOUNDS, STATUS_TAIL_CALL,
 };
 
 // Integer registers.
@@ -67,6 +67,8 @@ const TABLE_ENTRIES_OFFSET: u32 = std::mem::offset_of!(crate::Context, table_ent
 const GLOBALS_OFFSET: u32 = std::mem::offset_of!(crate::Context, globals) as u32;
 const GLOBALS_LENGTH_OFFSET: u32 = std::mem::offset_of!(crate::Context, globals_len) as u32;
 const HOST_CALL_OFFSET: u32 = std::mem::offset_of!(crate::Context, host_call) as u32;
+const TAIL_ENTRY_OFFSET: u32 = std::mem::offset_of!(crate::Context, tail_entry) as u32;
+const TAIL_ARGS_OFFSET: u32 = std::mem::offset_of!(crate::Context, tail_args) as u32;
 
 // ---- instruction encodings. Each returns one 32-bit word.
 
@@ -270,6 +272,10 @@ struct Calls {
     results_block: u32,
     entry: u32,
     type_ids: Vec<i32>,
+    /// Whether the module has tail calls, so every call site runs a pending one before it returns.
+    tail: bool,
+    /// The most arguments a tail call passes; the argument block holds that many words.
+    tail_words: u32,
 }
 
 /// The emitter for one function: its words, the labels of its blocks and of the inline sequences, and
@@ -576,6 +582,9 @@ impl Asm {
     /// After a callee returns: count the frame off, and if it left a status, return zero without a
     /// result. Otherwise store the callee's result, if there is one.
     fn leave(&mut self, dst: &[Slot], calls: &Calls) {
+        if calls.tail {
+            self.dispatch_tail(calls);
+        }
         self.load_context(T3);
         self.push(load(3, T0, T3, DEPTH_OFFSET));
         self.push(addi(T0, T0, (-1_i32) as u32));
@@ -598,6 +607,95 @@ impl Asm {
                 }
             }
         }
+    }
+
+    /// Run the tail call a callee left, in this caller's place, before the caller returns.
+    ///
+    /// The callee returned with the tail-call status and its arguments and entry in the context. This
+    /// copies the arguments into this frame's argument block, calls the entry the callee named, and
+    /// repeats while the status stays a tail call. The depth is not touched, since the callee's frame
+    /// replaced the one the caller counted. Only a module with tail calls emits this.
+    fn dispatch_tail(&mut self, calls: &Calls) {
+        let top = self.label();
+        let done = self.label();
+        self.bind(top);
+        self.load_context(T3);
+        self.push(load(3, T0, T3, STATUS_OFFSET));
+        self.load_constant(T1, i64::from(STATUS_TAIL_CALL));
+        self.branch(BNE, T0, T1, done);
+        // The status is cleared, and the arguments go to the block, word `i` at slot `block + i`.
+        self.push(store(3, ZERO, T3, STATUS_OFFSET));
+        self.push(load(3, T2, T3, TAIL_ARGS_OFFSET));
+        for index in 0..calls.tail_words {
+            self.load_word_at(T0, T2, 8 * index);
+            self.store_slot(T0, calls.block + index);
+        }
+        // The entry is the pending callee; call it with the block as its arguments, and repeat.
+        self.load_context(T3);
+        self.push(load(3, T0, T3, TAIL_ENTRY_OFFSET));
+        self.store_slot(T0, calls.entry);
+        self.set_registers(calls);
+        self.load_slot(T0, calls.entry);
+        self.push(jalr(RA, T0, 0));
+        self.jump(top);
+        self.bind(done);
+    }
+
+    /// `reg = [base + offset]`, for any offset: a large one is formed in `t1` first.
+    fn load_word_at(&mut self, reg: u32, base: u32, offset: u32) {
+        if offset < 2048 {
+            self.push(load(3, reg, base, offset));
+        } else {
+            self.load_constant(T1, i64::from(offset));
+            self.push(alu(true, ADD, T1, base, T1));
+            self.push(load(3, reg, T1, 0));
+        }
+    }
+
+    /// `[base + offset] = reg`, for any offset: a large one is formed in `t1` first.
+    fn store_word_at(&mut self, reg: u32, base: u32, offset: u32) {
+        if offset < 2048 {
+            self.push(store(3, reg, base, offset));
+        } else {
+            self.load_constant(T1, i64::from(offset));
+            self.push(alu(true, ADD, T1, base, T1));
+            self.push(store(3, reg, T1, 0));
+        }
+    }
+
+    /// Copy a tail call's arguments into the context's tail buffer, one word each.
+    fn tail_arguments(&mut self, args: &[Slot]) {
+        self.load_context(T3);
+        self.push(load(3, T2, T3, TAIL_ARGS_OFFSET));
+        for (index, arg) in args.iter().enumerate() {
+            self.load_slot(T0, *arg);
+            self.store_word_at(T0, T2, 8 * index as u32);
+        }
+    }
+
+    /// `tail call`: the arguments and the callee's entry go into the context, and the frame returns with
+    /// the tail-call status. The caller runs the call in its own place (see [`Asm::dispatch_tail`]), so
+    /// the frame is replaced without a new one and without the depth changing.
+    fn tail_call(&mut self, function: u32, args: &[Slot]) {
+        self.tail_arguments(args);
+        self.load_context(T3);
+        self.push(load(3, T0, T3, FUNCTIONS_OFFSET));
+        self.load_constant(T1, i64::from(8 * function));
+        self.push(alu(true, ADD, T0, T0, T1));
+        self.push(load(3, T0, T0, 0));
+        self.push(store(3, T0, T3, TAIL_ENTRY_OFFSET));
+        self.raise(STATUS_TAIL_CALL);
+    }
+
+    /// `tail call_indirect`: the slot is checked as a call checks it, then the arguments and the entry go
+    /// into the context, and the frame returns with the tail-call status.
+    fn tail_call_indirect(&mut self, type_index: u32, index: Slot, args: &[Slot], calls: &Calls) {
+        self.indirect_entry(type_index, index, calls);
+        self.tail_arguments(args);
+        self.load_context(T3);
+        self.load_slot(T0, calls.entry);
+        self.push(store(3, T0, T3, TAIL_ENTRY_OFFSET));
+        self.raise(STATUS_TAIL_CALL);
     }
 
     /// `dst = function(args...)`, through the context's function table.
@@ -627,6 +725,17 @@ impl Asm {
         calls: &Calls,
     ) {
         self.write_arguments(args, calls);
+        self.indirect_entry(type_index, index, calls);
+        self.count_frame();
+        self.set_registers(calls);
+        self.load_slot(T0, calls.entry);
+        self.push(jalr(RA, T0, 0));
+        self.leave(dst, calls);
+    }
+
+    /// Check the indirect call's index, slot and signature in Micro's order, and leave the slot's entry
+    /// point in the entry slot. The traps are those of [`Asm::call_indirect`].
+    fn indirect_entry(&mut self, type_index: u32, index: Slot, calls: &Calls) {
         // t1 = the index, zero-extended from its slot.
         self.load_slot(T1, index);
         self.zero_extend_low32(T1);
@@ -649,11 +758,6 @@ impl Asm {
         self.push(alu(true, ADD, T5, T4, T5));
         self.push(load(3, T4, T5, 0));
         self.store_slot(T4, calls.entry);
-        self.count_frame();
-        self.set_registers(calls);
-        self.load_slot(T0, calls.entry);
-        self.push(jalr(RA, T0, 0));
-        self.leave(dst, calls);
     }
 
     /// Check that global `index` is inside the globals the caller provided, and leave the address of
@@ -1356,7 +1460,13 @@ pub(crate) fn encode(function: &MirFunction, env: &Environment) -> Result<Vec<u8
         ));
     }
     check_environment(function, env)?;
-    let widest = widest_call(function);
+    // Under tail calls the argument block also holds the words a pending tail call carries.
+    let tail_words = if env.tail_calls {
+        u32::try_from(env.tail_words).unwrap_or(u32::MAX)
+    } else {
+        0
+    };
+    let widest = widest_call(function).max(tail_words);
     let calls = Calls {
         block: function.slots + 2,
         results_block: function.slots + 2 + widest,
@@ -1367,6 +1477,8 @@ pub(crate) fn encode(function: &MirFunction, env: &Environment) -> Result<Vec<u8
             .iter()
             .map(|id| i32::try_from(*id).unwrap_or(0))
             .collect(),
+        tail: env.tail_calls,
+        tail_words,
     };
     // Every slot is eight bytes, and the frame is rounded to 16 as the LP64 convention requires.
     let frame = (8 * (calls.entry + 1)).div_ceil(16) * 16;
@@ -1451,9 +1563,12 @@ pub(crate) fn encode(function: &MirFunction, env: &Environment) -> Result<Vec<u8
                 })?;
                 asm.raise(status);
             }
-            MirTerm::TailCall { .. } | MirTerm::TailCallIndirect { .. } => {
-                return Err(JitError::Unsupported("a tail call on this target".into()))
-            }
+            MirTerm::TailCall { function, args } => asm.tail_call(*function, args),
+            MirTerm::TailCallIndirect {
+                type_index,
+                index,
+                args,
+            } => asm.tail_call_indirect(*type_index, *index, args, &calls),
         }
     }
     asm.finish()

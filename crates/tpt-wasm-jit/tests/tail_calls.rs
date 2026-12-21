@@ -3,10 +3,17 @@
 
 //! Tail calls in compiled code. A tail call replaces its caller's frame, so a chain of them runs at the
 //! depth of one call, and the compiled code must return the same values and traps as the call it
-//! stands for. These run on the native tier, so they need an x86-64 host; the other targets refuse
+//! stands for. These run on the native tier, so they need an x86-64, AArch64 or RISC-V host; the other targets refuse
 //! tail calls and run them on the baseline.
 #![cfg_attr(
-    not(all(any(windows, unix), target_arch = "x86_64")),
+    not(all(
+        any(windows, unix),
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        )
+    )),
     allow(dead_code, unused_imports)
 )]
 
@@ -80,7 +87,14 @@ fn countdown(base: i32, callee: u8) -> Vec<u8> {
     ]
 }
 
-#[cfg(all(any(windows, unix), target_arch = "x86_64"))]
+#[cfg(all(
+    any(windows, unix),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    )
+))]
 #[test]
 fn a_self_tail_call_runs_far_past_the_call_depth_limit() {
     // f0 tail-calls itself 100000 times. With a call-depth limit of 1000 a call-based chain would trap;
@@ -94,7 +108,14 @@ fn a_self_tail_call_runs_far_past_the_call_depth_limit() {
     assert_eq!(native(&code, 0, 0), Ok(42));
 }
 
-#[cfg(all(any(windows, unix), target_arch = "x86_64"))]
+#[cfg(all(
+    any(windows, unix),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    )
+))]
 #[test]
 fn mutual_tail_calls_alternate_between_two_functions() {
     // f0 hands n - 1 to f1 and f1 hands it back to f0, so f0(n) is 7 for even n and 9 for odd n.
@@ -108,7 +129,14 @@ fn mutual_tail_calls_alternate_between_two_functions() {
     assert_eq!(native(&code, 0, 99_999), Ok(9));
 }
 
-#[cfg(all(any(windows, unix), target_arch = "x86_64"))]
+#[cfg(all(
+    any(windows, unix),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    )
+))]
 #[test]
 fn a_call_to_a_tail_chain_returns_to_its_caller() {
     // f2 calls f0 with a plain call, and f0's tail chain ends in f1 at 9 (odd input). The call site in
@@ -129,7 +157,14 @@ fn a_call_to_a_tail_chain_returns_to_its_caller() {
     assert_eq!(native(&code, 2, 100_000), Ok(8));
 }
 
-#[cfg(all(any(windows, unix), target_arch = "x86_64"))]
+#[cfg(all(
+    any(windows, unix),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "riscv64"
+    )
+))]
 #[test]
 fn a_trap_at_the_end_of_a_tail_chain_is_the_trap_of_the_call() {
     // f0 counts down and then divides by zero. Reached through the tail chain, the trap is reported as

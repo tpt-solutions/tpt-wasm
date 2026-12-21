@@ -533,7 +533,7 @@ fn encode_machine(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitEr
 #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
 fn encode_machine_aarch64(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitError> {
     let machine = mir::lower(function)?;
-    mir_aarch64::encode(&machine, &machine_environment(env, true, false))
+    mir_aarch64::encode(&machine, &machine_environment(env, true, true))
 }
 
 /// Encode a function through the machine IR to RV64 code. The RISC-V encoder has no SSE4.1 analogue, and
@@ -541,7 +541,7 @@ fn encode_machine_aarch64(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8
 #[cfg_attr(not(target_arch = "riscv64"), allow(dead_code))]
 fn encode_machine_riscv64(function: &IrFunction, env: &CallEnv) -> Result<Vec<u8>, JitError> {
     let machine = mir::lower(function)?;
-    mir_riscv64::encode(&machine, &machine_environment(env, true, false))
+    mir_riscv64::encode(&machine, &machine_environment(env, true, true))
 }
 
 /// Generate the machine code for this host's architecture. `env` says which functions a call in
