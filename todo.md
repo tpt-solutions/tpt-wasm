@@ -592,7 +592,8 @@ discharges it where a proof does not yet exist. `formal/README.md` carries the p
   - Decided: the command line accepts `.wat` files, compiled by the `wat` crate. The library stays binary-only, so the `wat` dependency is on `tpt-wasm-cli` alone. Tested by an integration test that runs a text module, and one that refuses a syntax error.
 - [x] Publish a `cargo generate` template: a host application with one guest module and one granted capability
   - Done: `templates/host-with-capability/`. Generated with `cargo generate --path templates/host-with-capability`; the generated project built and printed `without a grant: refused` then `with a grant: run() = [I32(42)]`, with its git dependencies patched to the local checkout. It is not published anywhere, and its dependencies are git dependencies until the crates are on crates.io.
-- [ ] Publish a preview release to crates.io (the legal review gate was waived by the maintainer)
+- [x] Publish a preview release to crates.io (the legal review gate was waived by the maintainer)
+  - Done: `tpt-wasm` 0.1.0 is published on crates.io, with all 21 publishable crates at 0.1.0, confirmed on the crates.io API on 2026-12-22. Tagged `v0.1.0` at `c422df0` and pushed. The publish order and per-crate status are in `PUBLISH.md`. The `Release` workflow's GitHub release bundle is not yet confirmed.
 
 ### Automation
 - [x] Add a release workflow that runs `scripts/release-bundle.py` and attaches the bundle to a GitHub release

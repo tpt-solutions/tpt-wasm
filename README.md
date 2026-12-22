@@ -55,7 +55,14 @@ executable semantic core, capability-oriented host, formal verification layer, a
 
 ## Getting started
 
-TPT-Wasm is not yet on crates.io. Depend on it from git:
+TPT-Wasm 0.1.0 is on crates.io:
+
+```toml
+[dependencies]
+tpt-wasm = "0.1"
+```
+
+To build against the development branch instead, depend on it from git:
 
 ```toml
 [dependencies]
