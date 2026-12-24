@@ -25,4 +25,4 @@ wat = "1"
 # Checks that a replayed trace was recorded from the module it is replayed against.
 sha2 = "0.11"
 # Reads the policy file that `replay --policy` gates a replay on.
-toml = "0.8"
+toml = "1.2"
